@@ -4,3 +4,6 @@ n8n_data/
 
 # Documentos compilados
 *.pdf
+
+# Capturas de trabajo (las usadas en el README están en docs/img/)
+capturas/

@@ -1,6 +1,6 @@
 """Evaluación del bot Radar RAG sin Telegram.
 
-Uso (desde la carpeta Proyecto):
+Uso (desde la raíz del repositorio):
     python3 eval/evaluar.py ejecutar   # corre las preguntas por el bot y guarda eval/resultados_crudos.json
     python3 eval/evaluar.py metricas   # calcula métricas y escribe eval/RESULTADOS.md
 
