@@ -1,0 +1,111 @@
+{
+  "id": "radarP4Fulltext1",
+  "name": "P4 · Preparar colección fulltext",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "a7b8c9d0-0080-4f00-a000-000000000080",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a7b8c9d0-0081-4f00-a000-000000000081",
+      "name": "Crear colección fulltext",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/fulltext",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ vectors: { size: 3072, distance: 'Cosine' } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0082-4f00-a000-000000000082",
+      "name": "Índice arxiv_id",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/fulltext/index?wait=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ field_name: 'arxiv_id', field_schema: 'keyword' }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Crear colección fulltext",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear colección fulltext": {
+      "main": [
+        [
+          {
+            "node": "Índice arxiv_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

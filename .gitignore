@@ -1,0 +1,6 @@
+# Secretos y datos locales
+.env
+n8n_data/
+
+# Documentos compilados
+*.pdf

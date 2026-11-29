@@ -1,0 +1,459 @@
+{
+  "id": "radarP3Completar",
+  "name": "P3 · Completar journal_ref y comment",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "d4e5f6a7-0001-4f00-a000-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d4e5f6a7-0002-4f00-a000-000000000002",
+      "name": "Leer papers de Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "executeOnce": true,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/scroll",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ limit: 5000, with_payload: true, with_vector: false }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "d4e5f6a7-0003-4f00-a000-000000000003",
+      "name": "Grupos de 100 IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Los IDs salen de Qdrant (fuente correcta); en grupos de 100, el máximo por petición a arXiv.\nconst ids = ($input.first().json.result?.points ?? []).map((p) => p.payload.arxiv_id).filter(Boolean);\nconst grupos = [];\nfor (let k = 0; k < ids.length; k += 100) grupos.push({ json: { id_list: ids.slice(k, k + 100).join(',') } });\nreturn grupos;\n"
+      }
+    },
+    {
+      "id": "d4e5f6a7-0004-4f00-a000-000000000004",
+      "name": "Pedir metadatos a arXiv",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "https://export.arxiv.org/api/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id_list",
+              "value": "={{ $json.id_list }}"
+            },
+            {
+              "name": "max_results",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 3500
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "d4e5f6a7-0005-4f00-a000-000000000005",
+      "name": "XML a JSON",
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "xmlToJson",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "d4e5f6a7-0006-4f00-a000-000000000006",
+      "name": "Extraer campos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const asArray = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);\nconst clean = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim();\nconst texto = (v) => clean(typeof v === 'object' && v !== null ? v._ : v);\nconst salida = [];\nfor (const item of $input.all()) {\n  for (const e of asArray(item.json.feed?.entry)) {\n    const arxiv_id = (clean(e.id).split('/abs/')[1] ?? '').replace(/v\\d+$/, '');\n    const m = arxiv_id.match(/^(\\d{4})\\.(\\d{4,5})$/);\n    if (!m) continue;\n    salida.push({ json: {\n      qdrant_id: Number(m[1]) * 100000 + Number(m[2]),\n      arxiv_id,\n      journal_ref: texto(e['arxiv:journal_ref']),\n      comment: texto(e['arxiv:comment']),\n    } });\n  }\n}\nreturn salida;\n"
+      }
+    },
+    {
+      "id": "d4e5f6a7-0007-4f00-a000-000000000007",
+      "name": "Operaciones para Qdrant",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Una sola petición a Qdrant con una operación set_payload por paper (no toca los vectores).\nreturn [{ json: { operations: $input.all().map(({ json: p }) => ({\n  set_payload: { payload: { journal_ref: p.journal_ref, comment: p.comment }, points: [p.qdrant_id] },\n})) } }];\n"
+      }
+    },
+    {
+      "id": "d4e5f6a7-0008-4f00-a000-000000000008",
+      "name": "Actualizar Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "executeOnce": true,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/batch?wait=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operations: $json.operations }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "d4e5f6a7-0009-4f00-a000-000000000009",
+      "name": "Vaciar pestaña papers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "operation": "clear",
+        "clear": "wholeSheet"
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    },
+    {
+      "id": "d4e5f6a7-0010-4f00-a000-000000000010",
+      "name": "Filas para la hoja",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reconstruye la pestaña desde Qdrant, con los campos nuevos y en el mismo orden de columnas que W1.\nconst extra = new Map($('Extraer campos').all().map(({ json: p }) => [p.arxiv_id, p]));\nreturn ($('Leer papers de Qdrant').first().json.result?.points ?? [])\n  .map((pt) => pt.payload)\n  .sort((a, b) => b.publicado.localeCompare(a.publicado))\n  .map((p) => ({ json: {\n    arxiv_id: p.arxiv_id,\n    publicado: p.publicado.slice(0, 10),\n    titulo: p.titulo,\n    autores: p.autores,\n    categorias: (p.categorias ?? []).join(', '),\n    url: p.url,\n    resumen: p.resumen,\n    ingestado: p.ingestado,\n    journal_ref: extra.get(p.arxiv_id)?.journal_ref ?? '',\n    comment: extra.get(p.arxiv_id)?.comment ?? '',\n  } }));\n"
+      }
+    },
+    {
+      "id": "d4e5f6a7-0011-4f00-a000-000000000011",
+      "name": "Escribir hoja (RAW)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "operation": "append",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn",
+          "cellFormat": "RAW"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "d4e5f6a7-0012-4f00-a000-000000000012",
+      "name": "Releer hoja",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "operation": "read",
+        "options": {}
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    },
+    {
+      "id": "d4e5f6a7-0013-4f00-a000-000000000013",
+      "name": "Resumen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const campos = $('Extraer campos').all().map((i) => i.json);\nconst enQdrant = new Set(($('Leer papers de Qdrant').first().json.result?.points ?? []).map((p) => p.payload.arxiv_id));\nconst filas = $('Releer hoja').all().map((i) => i.json).filter((r) => r.arxiv_id !== undefined && r.arxiv_id !== '');\nconst idsHoja = filas.map((r) => String(r.arxiv_id));\nconst aceptados = campos.filter((p) => /\\b(accepted|to appear|published)\\b/i.test(p.comment));\nreturn [{ json: {\n  papers_en_qdrant: enQdrant.size,\n  metadatos_recibidos: campos.length,\n  qdrant_actualizado: $('Actualizar Qdrant').first().json.status,\n  con_journal_ref: campos.filter((p) => p.journal_ref).length,\n  con_comment: campos.filter((p) => p.comment).length,\n  comment_dice_aceptado_o_publicado: aceptados.length,\n  ejemplos_aceptados: aceptados.slice(0, 5).map((p) => `${p.arxiv_id}: ${p.comment.slice(0, 100)}`),\n  hoja: {\n    filas: filas.length,\n    ids_identicos_a_qdrant: idsHoja.filter((id) => enQdrant.has(id)).length,\n    ids_distintos: idsHoja.filter((id) => !enQdrant.has(id)).slice(0, 5),\n    columnas: Object.keys(filas[0] ?? {}).filter((k) => k !== 'row_number'),\n  },\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Leer papers de Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer papers de Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Grupos de 100 IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Grupos de 100 IDs": {
+      "main": [
+        [
+          {
+            "node": "Pedir metadatos a arXiv",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedir metadatos a arXiv": {
+      "main": [
+        [
+          {
+            "node": "XML a JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "XML a JSON": {
+      "main": [
+        [
+          {
+            "node": "Extraer campos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer campos": {
+      "main": [
+        [
+          {
+            "node": "Operaciones para Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Operaciones para Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Actualizar Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Vaciar pestaña papers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vaciar pestaña papers": {
+      "main": [
+        [
+          {
+            "node": "Filas para la hoja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filas para la hoja": {
+      "main": [
+        [
+          {
+            "node": "Escribir hoja (RAW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escribir hoja (RAW)": {
+      "main": [
+        [
+          {
+            "node": "Releer hoja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Releer hoja": {
+      "main": [
+        [
+          {
+            "node": "Resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

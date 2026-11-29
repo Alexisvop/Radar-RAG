@@ -1,0 +1,56 @@
+{
+  "id": "radarP2Modelos01",
+  "name": "P2 · Listar modelos de Gemini",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "c2d3e4f5-0001-4b7f-8a22-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "c2d3e4f5-0002-4b7f-8a22-000000000002",
+      "name": "Pedir lista de modelos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0],
+      "parameters": {
+        "method": "GET",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [{ "name": "pageSize", "value": "200" }]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googlePalmApi": { "id": "jgngRK3epsrQnnqY", "name": "Gemini · Radar" }
+      }
+    },
+    {
+      "id": "c2d3e4f5-0003-4b7f-8a22-000000000003",
+      "name": "Resumir modelos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [520, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Un item por modelo: nombre, para qué sirve y límites de tokens.\nconst models = $input.first().json.models ?? [];\nreturn models.map((m) => ({\n  json: {\n    modelo: m.name,\n    nombre: m.displayName,\n    generar_texto: (m.supportedGenerationMethods ?? []).includes('generateContent'),\n    embeddings: (m.supportedGenerationMethods ?? []).includes('embedContent'),\n    tokens_entrada: m.inputTokenLimit,\n    tokens_salida: m.outputTokenLimit,\n  },\n}));\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [[{ "node": "Pedir lista de modelos", "type": "main", "index": 0 }]]
+    },
+    "Pedir lista de modelos": {
+      "main": [[{ "node": "Resumir modelos", "type": "main", "index": 0 }]]
+    }
+  }
+}

@@ -1,0 +1,759 @@
+{
+  "id": "radarW1Ingesta01",
+  "name": "W1 · Ingesta arXiv (RAG y agentes)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Mexico_City"
+  },
+  "nodes": [
+    {
+      "id": "b2c3d4e5-0001-4f00-a000-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b2c3d4e5-0002-4f00-a000-000000000002",
+      "name": "Carga inicial (28 días)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { modo: 'carga_inicial', dias: 28 } }];\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0003-4f00-a000-000000000003",
+      "name": "Cada día 8:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b2c3d4e5-0004-4f00-a000-000000000004",
+      "name": "Diaria (5 días)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { modo: 'diaria', dias: 5 } }];\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0005-4f00-a000-000000000005",
+      "name": "Rango de fechas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Arma la consulta de arXiv: filtro C + rango de fechas de envío (UTC).\nconst FILTRO = \"(cat:cs.CL OR cat:cs.AI OR cat:cs.IR) AND (abs:\\\"retrieval-augmented generation\\\" OR abs:\\\"retrieval augmented generation\\\" OR ti:RAG OR ti:retrieval OR ti:agent OR ti:agents OR ti:agentic)\";\nconst fmt = (d) => d.toISOString().slice(0, 16).replace(/[-T:]/g, '');\nconst hasta = new Date();\nconst desde = new Date(hasta.getTime() - $json.dias * 24 * 3600 * 1000);\nreturn { json: { modo: $json.modo, desde: desde.toISOString(), search_query: `${FILTRO} AND submittedDate:[${fmt(desde)} TO ${fmt(hasta)}]` } };\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0006-4f00-a000-000000000006",
+      "name": "Contar resultados",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://export.arxiv.org/api/query",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "search_query",
+              "value": "={{ $json.search_query }}"
+            },
+            {
+              "name": "max_results",
+              "value": "1"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b2c3d4e5-0007-4f00-a000-000000000007",
+      "name": "XML conteo",
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "mode": "xmlToJson",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2c3d4e5-0008-4f00-a000-000000000008",
+      "name": "Páginas a pedir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// arXiv devuelve como máximo 100 resultados por página: genera una petición por página.\nconst feed = $input.first().json.feed ?? {};\nconst t = feed['opensearch:totalResults'];\nconst total = Number(typeof t === 'object' ? t._ : t) || 0;\nconst POR_PAGINA = 100;\nconst TOPE = 3000; // seguridad: nunca pedir más de 30 páginas\nconst { search_query, modo } = $('Rango de fechas').first().json;\nconst paginas = [];\nfor (let start = 0; start < Math.min(total, TOPE); start += POR_PAGINA) {\n  paginas.push({ json: { search_query, modo, start, total } });\n}\nreturn paginas;\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0009-4f00-a000-000000000009",
+      "name": "Pedir página",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://export.arxiv.org/api/query",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 3500
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "search_query",
+              "value": "={{ $json.search_query }}"
+            },
+            {
+              "name": "start",
+              "value": "={{ $json.start }}"
+            },
+            {
+              "name": "max_results",
+              "value": "100"
+            },
+            {
+              "name": "sortBy",
+              "value": "submittedDate"
+            },
+            {
+              "name": "sortOrder",
+              "value": "descending"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b2c3d4e5-0010-4f00-a000-000000000010",
+      "name": "XML páginas",
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "mode": "xmlToJson",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2c3d4e5-0011-4f00-a000-000000000011",
+      "name": "Normalizar papers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Un item por paper, sin duplicados entre páginas. El ID de Qdrant sale del ID de arXiv:\n// 2611.34875 -> 2611 * 100000 + 34875 = 261134875 (los IDs antiguos de 4 dígitos no chocan).\nconst asArray = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);\nconst clean = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim();\n// Campos opcionales de arXiv: el parser XML los entrega como texto o como objeto { _: texto }.\nconst texto = (v) => clean(typeof v === 'object' && v !== null ? v._ : v);\nconst vistos = new Map();\nfor (const item of $input.all()) {\n  for (const e of asArray(item.json.feed?.entry)) {\n    const absUrl = clean(e.id);\n    const arxiv_id = (absUrl.split('/abs/')[1] ?? '').replace(/v\\d+$/, '');\n    const m = arxiv_id.match(/^(\\d{4})\\.(\\d{4,5})$/);\n    if (!m || vistos.has(arxiv_id)) continue;\n    const pdf = asArray(e.link).find((l) => l.title === 'pdf');\n    vistos.set(arxiv_id, {\n      qdrant_id: Number(m[1]) * 100000 + Number(m[2]),\n      arxiv_id,\n      titulo: clean(e.title),\n      resumen: clean(e.summary),\n      autores: asArray(e.author).map((a) => clean(a.name)).join(', '),\n      publicado: clean(e.published),\n      categorias: asArray(e.category).map((x) => x.term),\n      url: `https://arxiv.org/abs/${arxiv_id}`,\n      pdf_url: pdf ? pdf.href.replace(/^http:/, 'https:') : '',\n      journal_ref: texto(e['arxiv:journal_ref']), // dónde se publicó, si los autores lo indicaron\n      comment: texto(e['arxiv:comment']),         // p. ej. \"Accepted at NeurIPS 2026\", páginas, figuras\n    });\n  }\n}\nreturn [...vistos.values()].map((json) => ({ json }));\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0012-4f00-a000-000000000012",
+      "name": "Agrupar IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { ids: $input.all().map((i) => i.json.qdrant_id) } }];\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0013-4f00-a000-000000000013",
+      "name": "Buscar existentes en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ids: $json.ids, with_payload: false, with_vector: false }) }}"
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b2c3d4e5-0014-4f00-a000-000000000014",
+      "name": "Filtrar nuevos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Deja solo los papers que no están en Qdrant; los más recientes primero y con tope por ejecución.\nconst TOPE_EMBEDDINGS = 800; // la cuota gratuita es de 1,000 embeddings al día\nconst existentes = new Set(($input.first().json.result ?? []).map((p) => Number(p.id)));\nconst nuevos = $('Normalizar papers').all()\n  .map((i) => i.json)\n  .filter((p) => !existentes.has(p.qdrant_id))\n  .sort((a, b) => b.publicado.localeCompare(a.publicado));\nreturn nuevos.slice(0, TOPE_EMBEDDINGS).map((json) => ({ json }));\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0015-4f00-a000-000000000015",
+      "name": "Lotes de 50",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2640,
+        100
+      ],
+      "parameters": {
+        "batchSize": 50,
+        "options": {}
+      }
+    },
+    {
+      "id": "b2c3d4e5-0016-4f00-a000-000000000016",
+      "name": "Embedding del paper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.titulo + '\\n\\n' + $json.resumen }] }, taskType: 'RETRIEVAL_DOCUMENT' }) }}"
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b2c3d4e5-0017-4f00-a000-000000000017",
+      "name": "Armar puntos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Junta el vector con los datos del paper que lo originó.\nconst p = $('Lotes de 50').item.json;\nreturn {\n  json: {\n    id: p.qdrant_id,\n    vector: $json.embedding.values,\n    payload: {\n      arxiv_id: p.arxiv_id,\n      fuente: 'arxiv',\n      titulo: p.titulo,\n      resumen: p.resumen,\n      autores: p.autores,\n      publicado: p.publicado,\n      categorias: p.categorias,\n      url: p.url,\n      pdf_url: p.pdf_url,\n      journal_ref: p.journal_ref,\n      comment: p.comment,\n      ingestado: new Date().toISOString(),\n    },\n  },\n};\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0018-4f00-a000-000000000018",
+      "name": "Agrupar lote",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { points: $input.all().map((i) => i.json) } }];\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0019-4f00-a000-000000000019",
+      "name": "Guardar en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        260
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points?wait=true",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ points: $json.points }) }}"
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b2c3d4e5-0020-4f00-a000-000000000020",
+      "name": "Filas para Sheets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Lo mismo que se guardó en Qdrant, sin el vector, para verlo en la hoja.\nreturn $('Armar puntos').all().map(({ json: { payload: p } }) => ({\n  json: {\n    arxiv_id: p.arxiv_id,\n    fuente: 'arxiv',\n    publicado: p.publicado.slice(0, 10),\n    titulo: p.titulo,\n    autores: p.autores,\n    categorias: p.categorias.join(', '),\n    url: p.url,\n    resumen: p.resumen,\n    ingestado: p.ingestado,\n    journal_ref: p.journal_ref,\n    comment: p.comment,\n  },\n}));\n"
+      }
+    },
+    {
+      "id": "b2c3d4e5-0021-4f00-a000-000000000021",
+      "name": "Agregar a Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3960,
+        260
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn",
+          "cellFormat": "RAW"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      }
+    },
+    {
+      "id": "b2c3d4e5-0022-4f00-a000-000000000022",
+      "name": "Contar puntos en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/count",
+        "options": {
+          "timeout": 60000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ exact: true }) }}"
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "b2c3d4e5-0023-4f00-a000-000000000023",
+      "name": "Resumen de la ejecución",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        -60
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $('Rango de fechas').first().json;\nconst encontrados = $('Normalizar papers').all().length;\nconst procesados = $('Filtrar nuevos').all().length;\nreturn [{\n  json: {\n    modo: r.modo,\n    desde: r.desde,\n    total_en_arxiv: $('Páginas a pedir').first()?.json.total ?? 0,\n    encontrados,\n    nuevos_procesados: procesados,\n    puntos_en_qdrant: $input.first().json.result?.count,\n  },\n}];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Carga inicial (28 días)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada día 8:00": {
+      "main": [
+        [
+          {
+            "node": "Diaria (5 días)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Carga inicial (28 días)": {
+      "main": [
+        [
+          {
+            "node": "Rango de fechas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Diaria (5 días)": {
+      "main": [
+        [
+          {
+            "node": "Rango de fechas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rango de fechas": {
+      "main": [
+        [
+          {
+            "node": "Contar resultados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contar resultados": {
+      "main": [
+        [
+          {
+            "node": "XML conteo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "XML conteo": {
+      "main": [
+        [
+          {
+            "node": "Páginas a pedir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Páginas a pedir": {
+      "main": [
+        [
+          {
+            "node": "Pedir página",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedir página": {
+      "main": [
+        [
+          {
+            "node": "XML páginas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "XML páginas": {
+      "main": [
+        [
+          {
+            "node": "Normalizar papers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar papers": {
+      "main": [
+        [
+          {
+            "node": "Agrupar IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar IDs": {
+      "main": [
+        [
+          {
+            "node": "Buscar existentes en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar existentes en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Filtrar nuevos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar nuevos": {
+      "main": [
+        [
+          {
+            "node": "Lotes de 50",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lotes de 50": {
+      "main": [
+        [
+          {
+            "node": "Contar puntos en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Embedding del paper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding del paper": {
+      "main": [
+        [
+          {
+            "node": "Armar puntos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar puntos": {
+      "main": [
+        [
+          {
+            "node": "Agrupar lote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar lote": {
+      "main": [
+        [
+          {
+            "node": "Guardar en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Filas para Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filas para Sheets": {
+      "main": [
+        [
+          {
+            "node": "Agregar a Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agregar a Sheets": {
+      "main": [
+        [
+          {
+            "node": "Lotes de 50",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contar puntos en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Resumen de la ejecución",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

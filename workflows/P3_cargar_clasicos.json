@@ -1,0 +1,800 @@
+{
+  "id": "radarP3Clasicos1",
+  "name": "P3 · Cargar clásicos (Semantic Scholar + OpenAlex)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "e5f6a7b8-0001-4f00-a000-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e5f6a7b8-0002-4f00-a000-000000000002",
+      "name": "Semantic Scholar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "notes": "Sin clave: límite compartido entre usuarios anónimos; puede responder 429 y reintentar.",
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.semanticscholar.org/graph/v1/paper/search/bulk",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "\"retrieval-augmented generation\" | \"retrieval augmented generation\" | \"LLM agents\" | \"LLM-based agents\" | \"language agents\" | \"agentic\""
+            },
+            {
+              "name": "fields",
+              "value": "externalIds,title,abstract,year,publicationDate,venue,citationCount,authors,url,openAccessPdf"
+            },
+            {
+              "name": "sort",
+              "value": "citationCount:desc"
+            },
+            {
+              "name": "year",
+              "value": "2020-"
+            },
+            {
+              "name": "fieldsOfStudy",
+              "value": "Computer Science"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000,
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "token",
+                    "value": "={{ $response.body.token }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.token }}",
+              "limitPagesFetched": true,
+              "maxRequests": 3,
+              "requestInterval": 3000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "e5f6a7b8-0003-4f00-a000-000000000003",
+      "name": "Páginas de OpenAlex",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [1, 2, 3].map((page) => ({ json: { page } }));\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0004-4f00-a000-000000000004",
+      "name": "OpenAlex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.openalex.org/works",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filter",
+              "value": "title_and_abstract.search:\"retrieval-augmented generation\"|\"retrieval augmented generation\"|\"LLM agents\"|\"language agents\"|\"LLM-based agents\"|agentic,from_publication_date:2020-01-01,has_abstract:true"
+            },
+            {
+              "name": "sort",
+              "value": "cited_by_count:desc"
+            },
+            {
+              "name": "per-page",
+              "value": "200"
+            },
+            {
+              "name": "page",
+              "value": "={{ $json.page }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "e5f6a7b8-0005-4f00-a000-000000000005",
+      "name": "Combinar fuentes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Une Semantic Scholar y OpenAlex: filtra por pertinencia, quita duplicados y ordena por citas.\nconst T = /retriev|\\bRAG\\b|\\bagents?\\b|\\bagentic\\b|\\btools?\\b|tool[- ](use|learning|calling)|multi[- ]agent|\\bacting\\b|\\bReAct\\b/i;\nconst A_FUERTE = /retrieval[- ]augmented|\\b(llm|language)[- ](based )?agents?\\b|\\bagentic\\b/gi;\nconst LLM = /\\b(llms?|large language models?|language models?)\\b/i;\nconst EXCL = /technical report|herd of models|model card|\\bsurvey of large language models\\b/i;\nconst pertinente = (t = '', a = '') => {\n  if (EXCL.test(t) && !/retriev|agent/i.test(t)) return false;\n  if (T.test(t) && LLM.test(`${t} ${a}`)) return true;\n  return new Set((a.match(A_FUERTE) ?? []).map((m) => m.toLowerCase())).size >= 2;\n};\nconst clean = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim();\nconst norm = (t) => clean(t).toLowerCase().replace(/[^a-z0-9]/g, '');\nconst idArxiv = (id) => {\n  const m = String(id ?? '').match(/^(\\d{4})\\.(\\d{4,5})/);\n  return m ? { arxiv_id: `${m[1]}.${m[2]}`, qdrant_id: Number(m[1]) * 100000 + Number(m[2]) } : null;\n};\nconst fecha = (d, y) => (d ? `${d}T00:00:00Z` : y ? `${y}-01-01T00:00:00Z` : '');\n\n// --- Semantic Scholar (cada página es un item con data[])\nconst s2 = $('Semantic Scholar').all().flatMap((i) => i.json.data ?? []);\n// --- OpenAlex (cada página es un item con results[]); el resumen viene como índice invertido\nconst oa = $('OpenAlex').all().flatMap((i) => i.json.results ?? []);\nconst resumenOA = (ii) => {\n  const pos = [];\n  for (const [w, idx] of Object.entries(ii ?? {})) for (const k of idx) pos[k] = w;\n  return clean(pos.join(' '));\n};\n\nconst porClave = new Map();\nconst claves = (r) => [r.arxiv_id && `ax:${r.arxiv_id}`, r.doi && `doi:${r.doi}`, `t:${norm(r.titulo)}`].filter(Boolean);\nconst buscar = (r) => claves(r).map((k) => porClave.get(k)).find(Boolean);\nconst registrar = (r) => claves(r).forEach((k) => porClave.set(k, r));\n\nfor (const p of s2) {\n  const resumen = clean(p.abstract);\n  if (!resumen || !pertinente(p.title, resumen)) continue;\n  const ax = idArxiv(p.externalIds?.ArXiv);\n  const r = {\n    fuente: 'semantic_scholar',\n    titulo: clean(p.title), resumen,\n    autores: (p.authors ?? []).slice(0, 15).map((a) => a.name).join(', '),\n    publicado: fecha(p.publicationDate, p.year), año: p.year ?? '',\n    venue: clean(p.venue), citas: p.citationCount ?? 0, citas_openalex: '',\n    doi: String(p.externalIds?.DOI ?? '').toLowerCase(),\n    arxiv_id: ax?.arxiv_id ?? '',\n    qdrant_id: ax ? ax.qdrant_id : 1e15 + parseInt(p.paperId.slice(0, 12), 16),\n    url: ax ? `https://arxiv.org/abs/${ax.arxiv_id}` : p.url,\n    pdf_url: ax ? `https://arxiv.org/pdf/${ax.arxiv_id}` : (p.openAccessPdf?.url ?? ''),\n  };\n  if (!buscar(r)) registrar(r);\n}\n\nfor (const w of oa) {\n  const resumen = resumenOA(w.abstract_inverted_index);\n  if (!resumen || !pertinente(w.title ?? '', resumen)) continue;\n  const axUrl = (w.locations ?? []).map((l) => l.landing_page_url ?? '').find((x) => /arxiv\\.org\\/abs\\//.test(x)) ?? '';\n  const ax = idArxiv(axUrl.split('/abs/')[1]);\n  const doi = String(w.doi ?? '').replace(/^https?:\\/\\/doi\\.org\\//, '').toLowerCase();\n  const venue = clean(w.primary_location?.source?.display_name);\n  const r = {\n    fuente: 'openalex',\n    titulo: clean(w.title), resumen,\n    autores: (w.authorships ?? []).slice(0, 15).map((a) => a.author?.display_name).filter(Boolean).join(', '),\n    publicado: fecha(w.publication_date, w.publication_year), año: w.publication_year ?? '',\n    venue, citas: w.cited_by_count ?? 0, citas_openalex: w.cited_by_count ?? 0,\n    doi, arxiv_id: ax?.arxiv_id ?? '',\n    qdrant_id: ax ? ax.qdrant_id : 2e15 + Number(String(w.id).replace(/\\D/g, '')),\n    url: ax ? `https://arxiv.org/abs/${ax.arxiv_id}` : (w.doi || w.id),\n    pdf_url: ax ? `https://arxiv.org/pdf/${ax.arxiv_id}` : (w.best_oa_location?.pdf_url ?? ''),\n  };\n  const previo = buscar(r);\n  if (previo) {\n    // Ya estaba (casi siempre en Semantic Scholar): se completa con lo que aporta OpenAlex.\n    if (previo.fuente === 'semantic_scholar') previo.fuente = 'semantic_scholar+openalex';\n    previo.citas_openalex = Math.max(Number(previo.citas_openalex) || 0, r.citas_openalex);\n    previo.venue = previo.venue || venue;\n    previo.doi = previo.doi || doi;\n    registrar(previo);\n  } else {\n    registrar(r);\n  }\n}\n\nconst unicos = [...new Set(porClave.values())].sort((a, b) => b.citas - a.citas);\nreturn unicos.map((json) => ({ json }));\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0006-4f00-a000-000000000006",
+      "name": "Agrupar IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { ids: $input.all().map((i) => i.json.qdrant_id) } }];\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0007-4f00-a000-000000000007",
+      "name": "Buscar existentes en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ids: $json.ids, with_payload: false, with_vector: false }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "e5f6a7b8-0008-4f00-a000-000000000008",
+      "name": "Filtrar nuevos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Los más citados que aún no están en Qdrant, hasta el tope.\nconst TOPE = 394;\nconst existentes = new Set(($input.first().json.result ?? []).map((p) => Number(p.id)));\nreturn $('Combinar fuentes').all()\n  .map((i) => i.json)\n  .filter((p) => !existentes.has(p.qdrant_id))\n  .slice(0, TOPE)\n  .map((json) => ({ json }));\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0009-4f00-a000-000000000009",
+      "name": "Lotes de 50",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "batchSize": 50,
+        "options": {}
+      }
+    },
+    {
+      "id": "e5f6a7b8-0010-4f00-a000-000000000010",
+      "name": "Embedding del paper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        160
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.titulo + '\\n\\n' + $json.resumen }] }, taskType: 'RETRIEVAL_DOCUMENT' }) }}",
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "e5f6a7b8-0011-4f00-a000-000000000011",
+      "name": "Armar puntos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const p = $('Lotes de 50').item.json;\nreturn { json: {\n  id: p.qdrant_id,\n  vector: $json.embedding.values,\n  payload: {\n    arxiv_id: p.arxiv_id, fuente: p.fuente, titulo: p.titulo, resumen: p.resumen, autores: p.autores,\n    publicado: p.publicado, año: p.año, categorias: [], venue: p.venue, citas: p.citas,\n    citas_openalex: p.citas_openalex, doi: p.doi, url: p.url, pdf_url: p.pdf_url,\n    journal_ref: '', comment: '', ingestado: new Date().toISOString(),\n  },\n} };\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0012-4f00-a000-000000000012",
+      "name": "Agrupar lote",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { points: $input.all().map((i) => i.json) } }];\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0013-4f00-a000-000000000013",
+      "name": "Guardar en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        160
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points?wait=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ points: $json.points }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "e5f6a7b8-0021-4f00-a000-000000000021",
+      "name": "Índice de fuente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -160
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/index?wait=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ field_name: 'fuente', field_schema: 'keyword' }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "e5f6a7b8-0014-4f00-a000-000000000014",
+      "name": "Marcar fuente arxiv",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -160
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/payload?wait=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ payload: { fuente: 'arxiv' }, filter: { must: [{ is_empty: { key: 'fuente' } }] } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "e5f6a7b8-0015-4f00-a000-000000000015",
+      "name": "Leer todo Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -160
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/scroll",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ limit: 5000, with_payload: true, with_vector: false }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "e5f6a7b8-0016-4f00-a000-000000000016",
+      "name": "Vaciar pestaña papers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2420,
+        -160
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "operation": "clear",
+        "clear": "wholeSheet"
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    },
+    {
+      "id": "e5f6a7b8-0017-4f00-a000-000000000017",
+      "name": "Filas para la hoja",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reconstruye la pestaña desde Qdrant (fuente de verdad), una fila por paper.\nreturn ($('Leer todo Qdrant').first().json.result?.points ?? [])\n  .map((pt) => pt.payload)\n  .sort((a, b) => String(b.publicado).localeCompare(String(a.publicado)))\n  .map((p) => ({ json: {\n    arxiv_id: p.arxiv_id ?? '',\n    fuente: p.fuente ?? 'arxiv',\n    publicado: String(p.publicado ?? '').slice(0, 10),\n    titulo: p.titulo,\n    autores: p.autores,\n    categorias: (p.categorias ?? []).join(', '),\n    venue: p.venue ?? '',\n    citas: p.citas ?? '',\n    doi: p.doi ?? '',\n    url: p.url,\n    resumen: p.resumen,\n    journal_ref: p.journal_ref ?? '',\n    comment: p.comment ?? '',\n    ingestado: p.ingestado,\n  } }));\n"
+      }
+    },
+    {
+      "id": "e5f6a7b8-0018-4f00-a000-000000000018",
+      "name": "Escribir hoja (RAW)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2860,
+        -160
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "operation": "append",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn",
+          "cellFormat": "RAW"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "e5f6a7b8-0019-4f00-a000-000000000019",
+      "name": "Releer hoja",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3080,
+        -160
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "operation": "read",
+        "options": {}
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "executeOnce": true
+    },
+    {
+      "id": "e5f6a7b8-0020-4f00-a000-000000000020",
+      "name": "Resumen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        -160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pts = ($('Leer todo Qdrant').first().json.result?.points ?? []).map((p) => p.payload);\nconst porFuente = {};\nfor (const p of pts) porFuente[p.fuente ?? 'sin fuente'] = (porFuente[p.fuente ?? 'sin fuente'] ?? 0) + 1;\nconst nuevos = $('Filtrar nuevos').all().map((i) => i.json);\nconst filas = $('Releer hoja').all().map((i) => i.json).filter((r) => r.titulo);\nreturn [{ json: {\n  candidatos: { semantic_scholar: $('Semantic Scholar').all().reduce((n, i) => n + (i.json.data?.length ?? 0), 0),\n                openalex: $('OpenAlex').all().reduce((n, i) => n + (i.json.results?.length ?? 0), 0),\n                pertinentes_sin_duplicados: $('Combinar fuentes').all().length },\n  cargados_ahora: nuevos.length,\n  primeros: nuevos.slice(0, 8).map((p) => `${p.citas} citas · ${p.año} · ${p.titulo.slice(0, 70)}`),\n  ultimos: nuevos.slice(-3).map((p) => `${p.citas} citas · ${p.año} · ${p.titulo.slice(0, 70)}`),\n  total_qdrant: pts.length,\n  por_fuente: porFuente,\n  hoja: { filas: filas.length, coincide_con_qdrant: filas.length === pts.length },\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Semantic Scholar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Semantic Scholar": {
+      "main": [
+        [
+          {
+            "node": "Páginas de OpenAlex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Páginas de OpenAlex": {
+      "main": [
+        [
+          {
+            "node": "OpenAlex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAlex": {
+      "main": [
+        [
+          {
+            "node": "Combinar fuentes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combinar fuentes": {
+      "main": [
+        [
+          {
+            "node": "Agrupar IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar IDs": {
+      "main": [
+        [
+          {
+            "node": "Buscar existentes en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar existentes en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Filtrar nuevos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar nuevos": {
+      "main": [
+        [
+          {
+            "node": "Lotes de 50",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lotes de 50": {
+      "main": [
+        [
+          {
+            "node": "Índice de fuente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Embedding del paper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Índice de fuente": {
+      "main": [
+        [
+          {
+            "node": "Marcar fuente arxiv",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding del paper": {
+      "main": [
+        [
+          {
+            "node": "Armar puntos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar puntos": {
+      "main": [
+        [
+          {
+            "node": "Agrupar lote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar lote": {
+      "main": [
+        [
+          {
+            "node": "Guardar en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Lotes de 50",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar fuente arxiv": {
+      "main": [
+        [
+          {
+            "node": "Leer todo Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer todo Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Vaciar pestaña papers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vaciar pestaña papers": {
+      "main": [
+        [
+          {
+            "node": "Filas para la hoja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filas para la hoja": {
+      "main": [
+        [
+          {
+            "node": "Escribir hoja (RAW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escribir hoja (RAW)": {
+      "main": [
+        [
+          {
+            "node": "Releer hoja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Releer hoja": {
+      "main": [
+        [
+          {
+            "node": "Resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,271 @@
+{
+  "id": "radarP3Preparar1",
+  "name": "P3 · Preparar Qdrant y Sheets",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "a1b2c3d4-0001-4f00-a000-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a1b2c3d4-0002-4f00-a000-000000000002",
+      "name": "Crear colección papers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ vectors: { size: 3072, distance: 'Cosine' } }) }}"
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0003-4f00-a000-000000000003",
+      "name": "Índices a crear",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Índices de payload: fecha (para /semana), ID y categorías (para filtros).\nreturn [\n  { json: { field_name: 'publicado', field_schema: 'datetime' } },\n  { json: { field_name: 'arxiv_id', field_schema: 'keyword' } },\n  { json: { field_name: 'categorias', field_schema: 'keyword' } },\n];\n"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0004-4f00-a000-000000000004",
+      "name": "Crear índices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/index?wait=true",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ field_name: $json.field_name, field_schema: $json.field_schema }) }}"
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0005-4f00-a000-000000000005",
+      "name": "Pestañas a crear",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return ['papers', 'consultas', 'suscriptores', 'evaluacion'].map((title) => ({ json: { title } }));\n"
+      }
+    },
+    {
+      "id": "a1b2c3d4-0006-4f00-a000-000000000006",
+      "name": "Crear pestaña",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "create",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "title": "={{ $json.title }}",
+        "options": {}
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      }
+    },
+    {
+      "id": "a1b2c3d4-0007-4f00-a000-000000000007",
+      "name": "Estado de la colección",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi"
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "a1b2c3d4-0008-4f00-a000-000000000008",
+      "name": "Resumen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const col = $input.first().json.body?.result ?? {};\nconst pest = $('Pestañas a crear').all().map((p, i) => {\n  const r = $('Crear pestaña').all()[i]?.json ?? {};\n  return `${p.json.title}: ${r.error ? 'ya existía o falló (' + String(r.error.message ?? r.error).slice(0, 80) + ')' : 'creada'}`;\n});\nreturn [{\n  json: {\n    coleccion_creada: $('Crear colección papers').first().json.statusCode,\n    indices: $('Crear índices').all().map((i) => i.json.statusCode),\n    estado: col.status,\n    dimension: col.config?.params?.vectors?.size,\n    distancia: col.config?.params?.vectors?.distance,\n    puntos: col.points_count,\n    indices_payload: Object.keys(col.payload_schema ?? {}),\n    pestañas: pest,\n  },\n}];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Crear colección papers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear colección papers": {
+      "main": [
+        [
+          {
+            "node": "Índices a crear",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Índices a crear": {
+      "main": [
+        [
+          {
+            "node": "Crear índices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear índices": {
+      "main": [
+        [
+          {
+            "node": "Pestañas a crear",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pestañas a crear": {
+      "main": [
+        [
+          {
+            "node": "Crear pestaña",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear pestaña": {
+      "main": [
+        [
+          {
+            "node": "Estado de la colección",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Estado de la colección": {
+      "main": [
+        [
+          {
+            "node": "Resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

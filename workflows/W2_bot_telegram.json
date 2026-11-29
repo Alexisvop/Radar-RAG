@@ -1,0 +1,2291 @@
+{
+  "id": "radarW2Telegram1",
+  "name": "W2 · Bot de Telegram (Radar RAG)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Mexico_City"
+  },
+  "nodes": [
+    {
+      "id": "a7b8c9d0-0001-4f00-a000-000000000001",
+      "name": "Mensaje de Telegram",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "radar-rag-telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "a7b8c9d0-0002-4f00-a000-000000000002",
+      "name": "Interpretar mensaje",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Lee el mensaje de Telegram, comprueba si el chat está autorizado y decide la ruta.\n// Rutas: 0 no autorizado · 1 ayuda · 2 /semana · 3 /fuentes · 4 /profundizar · 5 pregunta a la biblioteca · 7 web\n//        6 pregunta sobre el paper activo (después de /profundizar, durante 30 min desde la última pregunta)\nconst permitidos = String($env.TELEGRAM_CHAT_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);\nconst estado = $getWorkflowStaticData('global');\nestado.activo = estado.activo ?? {};\nconst MIN30 = 30 * 60 * 1000;\nreturn $input.all().map(({ json }) => {\n  // Un toque en un botón llega como callback_query con datos \"p:<id de arXiv>\": equivale a /profundizar <id>.\n  const cq = json.callback_query;\n  const esWeb = Boolean(cq) && String(cq.data) === 'w'; // botón \"🌐 Buscar en la web\"\n  const m = cq ? { chat: cq.message?.chat, from: cq.from,\n                   text: esWeb ? '/web' : `/profundizar ${String(cq.data ?? '').replace(/^p:/, '')}` }\n               : (json.message ?? {});\n  const callback_id = cq ? String(cq.id) : '';\n  const chat_id = String(m.chat?.id ?? '');\n  const texto = String(m.text ?? '').trim();\n  const [primera = '', ...resto] = texto.split(/\\s+/);\n  const cmd = primera.startsWith('/') ? primera.split('@')[0].toLowerCase() : '';\n  // [prueba]\n  const act = estado.activo[chat_id];\n  const vigente = Boolean(act && Date.now() < act.hasta);\n  if (act && !vigente) delete estado.activo[chat_id];\n  let ruta = 5;\n  if (!permitidos.includes(chat_id)) ruta = 0;\n  else if (!texto || ['/start', '/ayuda', '/help'].includes(cmd)) ruta = 1;\n  else if (cmd === '/semana') ruta = 2;\n  else if (cmd === '/fuentes') ruta = 3;\n  else if (cmd === '/profundizar') ruta = 4;\n  else if (cmd) ruta = 1; // comando desconocido: mostrar ayuda\n  if (ruta === 5 && vigente) { ruta = 6; act.hasta = Date.now() + MIN30; }\n  if (esWeb && ruta !== 0) ruta = 7;\n  return { json: { chat_id, callback_id, nombre: m.from?.first_name ?? '', texto, cmd, arg: resto.join(' ').trim(), ruta,\n                   paper_activo: vigente ? { arxiv_id: act.arxiv_id, titulo: act.titulo } : null,\n                   recibido: new Date().toISOString() } };\n});\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0003-4f00-a000-000000000003",
+      "name": "Ruta",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 8,
+        "output": "={{ $json.ruta }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0004-4f00-a000-000000000004",
+      "name": "No autorizado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.all().map(({ json: m }) => ({ json: { chat_id: m.chat_id, respuesta:\n  `🔒 Este bot es privado.\\nTu chat_id es <code>${m.chat_id}</code>: pásaselo al administrador para que te autorice.` } }));\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0005-4f00-a000-000000000005",
+      "name": "Ayuda",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        150
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const texto = [\n  '🤖 <b>Radar RAG</b>',\n  'Respondo preguntas sobre investigación de <b>RAG y agentes de IA</b> con una biblioteca de papers de arXiv, Semantic Scholar y OpenAlex, y siempre cito la fuente.',\n  '',\n  'Escríbeme una pregunta, por ejemplo:',\n  '• ¿Cómo se evalúa un sistema RAG?',\n  '• Benchmarks para agentes web',\n  '',\n  '<b>Comandos</b>',\n  '/semana: lo más reciente de la biblioteca',\n  '/fuentes on | off: mostrar los papers recuperados y su similitud',\n  '/profundizar &lt;nombre o ID de arXiv&gt;: preguntar sobre el texto completo de un paper (o toca 🔍 debajo de una respuesta)',\n  '/profundizar fin: volver a la biblioteca completa',\n  '/ayuda: este mensaje',\n  '',\n  '🌐 Si algo no está en la biblioteca, te ofrezco buscarlo en la web; esas respuestas van marcadas como no verificadas.',\n  '',\n  '⚠️ Los papers de arXiv son <i>preprints</i>: no siempre tienen revisión por pares. Respondo con lo que dicen sus autores.',\n].join('\\n');\nreturn $input.all().map(({ json: m }) => ({ json: { chat_id: m.chat_id, respuesta: texto } }));\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0006-4f00-a000-000000000006",
+      "name": "Recientes en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/scroll",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ limit: 10, with_payload: ['titulo', 'url', 'publicado', 'arxiv_id'], with_vector: false, filter: { must: [{ key: 'fuente', match: { value: 'arxiv' } }] }, order_by: { key: 'publicado', direction: 'desc' } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0007-4f00-a000-000000000007",
+      "name": "Preparar semana",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const m = $('Interpretar mensaje').item.json;\nconst pts = ($json.result?.points ?? []).map((p) => p.payload);\nreturn { json: { chat_id: m.chat_id, papers: pts,\n  desde: String(pts.at(-1)?.publicado ?? '').slice(0, 10), hasta: String(pts[0]?.publicado ?? '').slice(0, 10),\n  lista: pts.map((p, i) => `${i + 1}. ${p.titulo}`).join('\\n') } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0008-4f00-a000-000000000008",
+      "name": "Resumir semana",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1140,
+        300
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Estos son los papers más recientes de una biblioteca sobre RAG y agentes de IA:\n\n{{ $json.lista }}\n\nResume en español, en 3 viñetas breves que empiecen con \"•\", los temas que más se repiten. Sin introducción ni conclusión y sin formato Markdown."
+      }
+    },
+    {
+      "id": "a7b8c9d0-0009-4f00-a000-000000000009",
+      "name": "Gemini (semana)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        500
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0010-4f00-a000-000000000010",
+      "name": "Formatear semana",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Red de seguridad: Flash Lite a veces omite tildes cuando el contexto está en inglés.\nconst PALABRAS = { metodo: 'método', metodos: 'métodos', ademas: 'además', tambien: 'también', segun: 'según',\n  mas: 'más', tecnica: 'técnica', tecnicas: 'técnicas', metrica: 'métrica', metricas: 'métricas', analisis: 'análisis',\n  numero: 'número', ultimo: 'último', ultimos: 'últimos', codigo: 'código', automatico: 'automático',\n  automatica: 'automática', asi: 'así', util: 'útil', facil: 'fácil', dificil: 'difícil', tambien: 'también',\n  rapido: 'rápido', estadistica: 'estadística', heuristica: 'heurística', semantica: 'semántica', semantico: 'semántico',\n  linguistico: 'lingüístico', categoria: 'categoría', categorias: 'categorías', estrategia: 'estrategia' };\nconst conMayus = (orig, nueva) => (orig[0] === orig[0].toUpperCase() ? nueva[0].toUpperCase() + nueva.slice(1) : nueva);\nconst tildes = (t) => String(t)\n  .replace(/\\b(estados?|estatal(?:es)?) del arte\\b/gi, 'estado del arte')\n  .replace(/\\bestándares estado del arte\\b/gi, 'resultados del estado del arte')\n  .replace(/\\b([A-Za-zñÑ]{2,})(c|s)ion\\b/g, (_, raiz, cs) => `${raiz}${cs}ión`)\n  .replace(/\\b[A-Za-z]+\\b/g, (w) => (PALABRAS[w.toLowerCase()] ? conMayus(w, PALABRAS[w.toLowerCase()]) : w));\nconst s = $('Preparar semana').item.json;\nconst esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst lineas = [`🗓️ <b>Lo más reciente en la biblioteca</b> (${s.desde} a ${s.hasta})`, '', esc(tildes(String($json.text ?? '').trim())), ''];\ns.papers.forEach((p, i) => lineas.push(`${i + 1}. <a href=\"${p.url}\">${esc(p.titulo)}</a> (${String(p.publicado).slice(0, 10)})`));\nreturn { json: { chat_id: s.chat_id, respuesta: lineas.join('\\n') } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0011-4f00-a000-000000000011",
+      "name": "Fuentes on/off",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        450
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Guarda por chat si se muestran los papers recuperados (persiste en las ejecuciones del bot activo).\nconst estado = $getWorkflowStaticData('global');\nestado.fuentes = estado.fuentes ?? {};\nreturn $input.all().map(({ json: m }) => {\n  const arg = m.arg.toLowerCase();\n  if (arg === 'on' || arg === 'off') estado.fuentes[m.chat_id] = arg === 'on';\n  const activo = Boolean(estado.fuentes[m.chat_id]);\n  const respuesta = (arg === 'on' || arg === 'off')\n    ? (activo ? '🔎 Modo transparente activado: mostraré los papers recuperados y su similitud.'\n              : '🙈 Modo transparente desactivado.')\n    : `El modo transparente está <b>${activo ? 'activado' : 'desactivado'}</b>. Usa /fuentes on o /fuentes off.`;\n  return { json: { chat_id: m.chat_id, respuesta } };\n});\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0012-4f00-a000-000000000012",
+      "name": "Interpretar profundizar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        1250
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// /profundizar: mostrar estado, salir, rechazar un ID inválido o pasar a procesar el paper.\nconst m = $json;\nconst estado = $getWorkflowStaticData('global');\nestado.activo = estado.activo ?? {};\nconst arg = m.arg.trim();\nconst act = estado.activo[m.chat_id];\nconst base = { chat_id: m.chat_id, recibido: m.recibido };\nif (/^(fin|salir|off)$/i.test(arg)) {\n  delete estado.activo[m.chat_id];\n  return { json: { ...base, accion: 0, respuesta: act\n    ? `📚 Listo, dejé de profundizar en arXiv:${act.arxiv_id}. Tus preguntas vuelven a la biblioteca completa.`\n    : 'No estabas profundizando en ningún paper.' } };\n}\nif (!arg) {\n  const vigente = act && Date.now() < act.hasta;\n  return { json: { ...base, accion: 0, respuesta: vigente\n    ? `📄 Estás profundizando en <b>${esc(act.titulo || 'arXiv:' + act.arxiv_id)}</b> (arXiv:${act.arxiv_id}).\\nEscribe /profundizar fin para volver a la biblioteca.`\n    : 'Uso: <code>/profundizar Self-RAG</code> (nombre) o <code>/profundizar 2311.12345</code> (ID de arXiv). También puedes tocar 🔍 debajo de una respuesta.' } };\n}\nconst id = arg.replace(/^.*arxiv\\.org\\/(abs|pdf)\\//i, '').replace(/\\.pdf$/i, '').replace(/v\\d+$/i, '');\nconst mm = id.match(/^(\\d{4})\\.(\\d{4,5})$/);\nif (!mm) return { json: { ...base, accion: 2, nombre_buscado: arg } }; // no es un ID: buscar por nombre\nreturn { json: { ...base, accion: 1, arxiv_id: id, qdrant_id: Number(mm[1]) * 100000 + Number(mm[2]) } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0030-4f00-a000-000000000030",
+      "name": "Acción de profundizar",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        920,
+        1250
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ $json.accion }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0060-4f00-a000-000000000060",
+      "name": "Paper elegido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        1150
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.all();\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0061-4f00-a000-000000000061",
+      "name": "Embedding del nombre",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        1450
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.nombre_buscado }] }, taskType: 'RETRIEVAL_QUERY' }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0062-4f00-a000-000000000062",
+      "name": "Buscar por nombre",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        1450
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.embedding.values, limit: 8, with_vector: false, with_payload: ['titulo', 'arxiv_id'], filter: { must_not: [{ key: 'arxiv_id', match: { value: '' } }] } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0063-4f00-a000-000000000063",
+      "name": "Elegir paper",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        1450
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Elige el paper por nombre: si un título contiene lo buscado, se usa directo; si no, se ofrecen opciones.\nconst p = $('Interpretar profundizar').item.json;\nconst norm = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();\nconst buscado = norm(p.nombre_buscado);\nconst cands = ($json.result?.points ?? []).map((pt) => ({ ...pt.payload, score: pt.score }));\nconst exacto = cands.find((c) => norm(c.titulo).includes(buscado));\nif (exacto) {\n  const mm = exacto.arxiv_id.match(/^(\\d{4})\\.(\\d{4,5})$/);\n  return { json: { chat_id: p.chat_id, recibido: p.recibido, accion: 1, arxiv_id: exacto.arxiv_id,\n                   qdrant_id: Number(mm[1]) * 100000 + Number(mm[2]), encontrado: 0 } };\n}\nconst opciones = cands.slice(0, 3);\nif (!opciones.length || opciones[0].score < 0.65) return { json: { chat_id: p.chat_id, encontrado: 1,\n  respuesta: `No encontré un paper parecido a «${esc(p.nombre_buscado)}» en la biblioteca (solo puedo profundizar en papers con versión en arXiv).` } };\nreturn { json: { chat_id: p.chat_id, encontrado: 1,\n  respuesta: `¿En cuál de estos quieres profundizar? (búsqueda: «${esc(p.nombre_buscado)}»)`,\n  botones: opciones.map((c) => ({ texto: `🔍 ${c.titulo.slice(0, 55)}`, dato: `p:${c.arxiv_id}` })) } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0064-4f00-a000-000000000064",
+      "name": "¿Encontrado?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        1450
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.encontrado }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0065-4f00-a000-000000000065",
+      "name": "¿Viene de un botón?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        700,
+        1050
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.callback_id ? 0 : 1 }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0066-4f00-a000-000000000066",
+      "name": "Responder al botón",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        920,
+        1050
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $json.callback_id }}",
+        "additionalFields": {
+          "text": "⏳ Un momento…"
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0031-4f00-a000-000000000031",
+      "name": "Título en la biblioteca",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        1150
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ids: [$json.qdrant_id], with_payload: ['titulo'], with_vector: false }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0032-4f00-a000-000000000032",
+      "name": "Fragmentos en caché",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        1300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/fulltext/points/count",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ exact: true, filter: { must: [{ key: 'arxiv_id', match: { value: $('Paper elegido').item.json.arxiv_id } }] } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0033-4f00-a000-000000000033",
+      "name": "Decidir indexación",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        1300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Caché y límite diario: solo los papers nuevos cuentan para el límite.\nconst LIMITE = 5;\nconst p = $('Paper elegido').item.json;\nconst titulo = $('Título en la biblioteca').item.json.result?.[0]?.payload?.titulo ?? '';\nconst enCache = $json.result?.count ?? 0;\nconst estado = $getWorkflowStaticData('global');\nconst hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });\nif (estado.profundizar?.fecha !== hoy) estado.profundizar = { fecha: hoy, usos: 0 };\nconst d = { ...p, titulo, en_cache: enCache };\nif (enCache > 0) return { json: { ...d, decision: 0 } };\nif (estado.profundizar.usos >= LIMITE) return { json: { ...d, decision: 2, respuesta:\n  `⛔ Hoy ya procesé ${LIMITE} papers nuevos (límite para cuidar la cuota de embeddings). Los ya procesados siguen disponibles; los nuevos, mañana.` } };\nreturn { json: { ...d, decision: 1, pdf_url: `https://arxiv.org/pdf/${p.arxiv_id}`, respuesta:\n  `⏳ Descargando y procesando arXiv:${p.arxiv_id}${titulo ? ' (' + esc(titulo) + ')' : ''}… tarda alrededor de un minuto.` } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0034-4f00-a000-000000000034",
+      "name": "¿Indexar?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        1300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ $json.decision }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0035-4f00-a000-000000000035",
+      "name": "Aviso procesando",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2020,
+        1150
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.respuesta }}",
+        "replyMarkup": "none",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0036-4f00-a000-000000000036",
+      "name": "Descargar PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2020,
+        1350
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.pdf_url }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0037-4f00-a000-000000000037",
+      "name": "Extraer texto del PDF",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        2240,
+        1350
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {
+          "joinPages": true
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0038-4f00-a000-000000000038",
+      "name": "Fragmentar texto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2460,
+        1350
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Texto del PDF → solo el cuerpo (sin bibliografía) → fragmentos de ~1000 caracteres con solapamiento.\nconst d = $('Decidir indexación').first().json;\nconst bruto = String($input.first()?.json?.text ?? '');\nconst texto = bruto.replace(/-\\n(?=[a-z])/g, '').replace(/\\s+/g, ' ').trim();\nif (texto.length < 2000) return [{ json: { ...d, valido: false, respuesta:\n  `⚠️ No pude leer el texto del PDF de arXiv:${d.arxiv_id}. Puede ser un PDF escaneado o no disponible.` } }];\n// La bibliografía empieza en el primer \"References\" después del 30% del texto (los apéndices quedan fuera).\nconst desde = Math.floor(texto.length * 0.3);\nconst k = texto.slice(desde).search(/\\s(References|REFERENCES|Bibliography|BIBLIOGRAPHY)\\s/);\nconst cuerpo = k >= 0 ? texto.slice(0, desde + k) : texto;\nconst TAM = 1000, SOLAPE = 150, MAX = 70;\nconst frags = [];\nlet ini = 0;\nwhile (ini < cuerpo.length && frags.length < MAX) {\n  let fin = Math.min(ini + TAM, cuerpo.length);\n  if (fin < cuerpo.length) { const esp = cuerpo.lastIndexOf(' ', fin); if (esp > ini + TAM * 0.6) fin = esp; }\n  frags.push(cuerpo.slice(ini, fin).trim());\n  if (fin >= cuerpo.length) break;\n  const sig = cuerpo.indexOf(' ', fin - SOLAPE);\n  ini = sig > 0 && sig < fin ? sig + 1 : fin - SOLAPE;\n}\nreturn frags.map((t, i) => ({ json: { ...d, valido: true, fragmento: i + 1, texto: t, total: frags.length,\n                                       sin_bibliografia: k >= 0 } }));\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0039-4f00-a000-000000000039",
+      "name": "¿Texto válido?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2680,
+        1350
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.valido ? 0 : 1 }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0040-4f00-a000-000000000040",
+      "name": "Embedding de fragmentos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2900,
+        1350
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.texto }] }, taskType: 'RETRIEVAL_DOCUMENT' }) }}",
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 700
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0041-4f00-a000-000000000041",
+      "name": "Armar puntos (fulltext)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        1350
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const f = $('Fragmentar texto').item.json;\nreturn { json: { id: f.qdrant_id * 1000 + f.fragmento, vector: $json.embedding.values,\n  payload: { arxiv_id: f.arxiv_id, fragmento: f.fragmento, texto: f.texto, titulo: f.titulo } } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0042-4f00-a000-000000000042",
+      "name": "Agrupar fragmentos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3340,
+        1350
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { points: $input.all().map((i) => i.json) } }];\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0043-4f00-a000-000000000043",
+      "name": "Guardar fragmentos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3560,
+        1350
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/fulltext/points?wait=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ points: $json.points }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0044-4f00-a000-000000000044",
+      "name": "Activar paper",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3780,
+        1250
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// Deja el paper activo para este chat durante 30 minutos.\nconst d = $('Decidir indexación').first().json;\nconst estado = $getWorkflowStaticData('global');\nestado.activo = estado.activo ?? {};\nlet n = d.en_cache;\nconst nuevo = !n;\nif (nuevo) { n = $('Fragmentar texto').all().length; estado.profundizar.usos += 1; }\nestado.activo[d.chat_id] = { arxiv_id: d.arxiv_id, titulo: d.titulo, hasta: Date.now() + 30 * 60 * 1000 };\nconst nombre = d.titulo ? `<b>${esc(d.titulo)}</b> (arXiv:${d.arxiv_id})` : `arXiv:${d.arxiv_id}`;\nreturn [{ json: { chat_id: d.chat_id, respuesta:\n  `✅ ${nuevo ? 'Procesé' : 'Ya tenía procesado'} ${nombre}: ${n} fragmentos.\\n` +\n  'Durante los próximos 30 minutos tus preguntas se responden con el texto completo de este paper.\\n' +\n  'Escribe /profundizar fin para volver a la biblioteca.' } }];\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0045-4f00-a000-000000000045",
+      "name": "Escribiendo… (paper)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        1850
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "chat",
+        "operation": "sendChatAction",
+        "chatId": "={{ $json.chat_id }}",
+        "action": "typing"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0046-4f00-a000-000000000046",
+      "name": "Embedding (paper)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        1650
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.texto }] }, taskType: 'RETRIEVAL_QUERY' }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0047-4f00-a000-000000000047",
+      "name": "Buscar en el paper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        1650
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/fulltext/points/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.embedding.values, limit: 5, with_vector: false, with_payload: ['fragmento', 'texto'], filter: { must: [{ key: 'arxiv_id', match: { value: $('Interpretar mensaje').item.json.paper_activo.arxiv_id } }] } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0048-4f00-a000-000000000048",
+      "name": "Contexto del paper",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        1650
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Fragmentos del paper activo más parecidos a la pregunta.\nconst UMBRAL_PAPER = 0.55;\nconst m = $('Interpretar mensaje').item.json;\nconst refs = ($json.result?.points ?? []).map((pt) => ({ f: pt.payload.fragmento, score: Number(pt.score.toFixed(3)),\n                                                        texto: pt.payload.texto }));\nconst mejor = refs[0]?.score ?? 0;\nreturn { json: { chat_id: m.chat_id, pregunta: m.texto, recibido: m.recibido, arxiv_id: m.paper_activo.arxiv_id,\n                 titulo: m.paper_activo.titulo, mejor, suficiente: mejor >= UMBRAL_PAPER, refs,\n                 contexto: refs.map((r) => `[F${r.f}] ${r.texto}`).join('\\n\\n') } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0049-4f00-a000-000000000049",
+      "name": "¿Hay fragmentos parecidos?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1360,
+        1650
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.suficiente ? 0 : 1 }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0050-4f00-a000-000000000050",
+      "name": "Responder sobre el paper",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1580,
+        1580
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Eres \"Radar RAG\". El usuario está profundizando en el paper arXiv:{{ $json.arxiv_id }} (\"{{ $json.titulo }}\").\nReglas:\n- Responde en español, en un máximo de 150 palabras, sin saludos ni introducciones.\n- Usa únicamente los fragmentos de abajo. Cada afirmación lleva su propia cita con la etiqueta del fragmento, por ejemplo [F12].\n- Escribe en español correcto: con tildes (correlación, más, además, recuperación), mayúscula al inicio de cada oración y siglas y nombres tal como aparecen en el paper (por ejemplo eRAG, LLM).\n- Traduce \"state of the art\" como \"estado del arte\" (por ejemplo, \"resultados del estado del arte\"); nunca como \"estatal\".\n- Si los fragmentos no responden la pregunta, contesta exactamente: \"No encontré esto en el paper.\" y nada más.\n- Escribe texto plano: sin asteriscos, almohadillas ni otro formato Markdown.\n\nPregunta: {{ $json.pregunta }}\n\nFragmentos:\n{{ $json.contexto }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0051-4f00-a000-000000000051",
+      "name": "Gemini (paper)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1580,
+        1780
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0052-4f00-a000-000000000052",
+      "name": "Formatear (paper)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        1580
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Red de seguridad: Flash Lite a veces omite tildes cuando el contexto está en inglés.\nconst PALABRAS = { metodo: 'método', metodos: 'métodos', ademas: 'además', tambien: 'también', segun: 'según',\n  mas: 'más', tecnica: 'técnica', tecnicas: 'técnicas', metrica: 'métrica', metricas: 'métricas', analisis: 'análisis',\n  numero: 'número', ultimo: 'último', ultimos: 'últimos', codigo: 'código', automatico: 'automático',\n  automatica: 'automática', asi: 'así', util: 'útil', facil: 'fácil', dificil: 'difícil', tambien: 'también',\n  rapido: 'rápido', estadistica: 'estadística', heuristica: 'heurística', semantica: 'semántica', semantico: 'semántico',\n  linguistico: 'lingüístico', categoria: 'categoría', categorias: 'categorías', estrategia: 'estrategia' };\nconst conMayus = (orig, nueva) => (orig[0] === orig[0].toUpperCase() ? nueva[0].toUpperCase() + nueva.slice(1) : nueva);\nconst tildes = (t) => String(t)\n  .replace(/\\b(estados?|estatal(?:es)?) del arte\\b/gi, 'estado del arte')\n  .replace(/\\bestándares estado del arte\\b/gi, 'resultados del estado del arte')\n  .replace(/\\b([A-Za-zñÑ]{2,})(c|s)ion\\b/g, (_, raiz, cs) => `${raiz}${cs}ión`)\n  .replace(/\\b[A-Za-z]+\\b/g, (w) => (PALABRAS[w.toLowerCase()] ? conMayus(w, PALABRAS[w.toLowerCase()]) : w));\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst c = $('Contexto del paper').item.json;\nconst bruto = tildes(String($json.text ?? '').trim());\nconst rechazo = /no encontré esto en el paper/i.test(bruto);\nconst citados = new Set();\nconst cuerpo = esc(bruto).replace(/\\[((?:F\\d+\\s*,?\\s*)+)\\]/g, (_, g) => g.match(/\\d+/g).map((d) => {\n  citados.add(Number(d)); return `<b>[F${d}]</b>`; }).join(''));\nconst url = `https://arxiv.org/abs/${c.arxiv_id}`;\nconst lineas = [cuerpo, '', `📄 <a href=\"${url}\">${esc(c.titulo || 'arXiv:' + c.arxiv_id)}</a> (arXiv:${c.arxiv_id})` +\n  (citados.size ? `\\nFragmentos citados: ${[...citados].sort((a, b) => a - b).map((n) => 'F' + n).join(', ')}` : '')];\nif (($getWorkflowStaticData('global').fuentes ?? {})[c.chat_id]) {\n  lineas.push('', '🔎 <b>Fragmentos recuperados</b> (similitud)');\n  for (const r of c.refs) lineas.push(`F${r.f} · ${r.score.toFixed(3)} · ${esc(r.texto.slice(0, 60))}…`);\n}\nlineas.push('', '<i>Escribe /profundizar fin para volver a la biblioteca.</i>');\nreturn { json: { chat_id: c.chat_id, respuesta: lineas.join('\\n'),\n  registro: { fecha: c.recibido, chat_id: c.chat_id, pregunta: c.pregunta,\n              resultado: rechazo ? 'paper_rechazo_modelo' : 'paper_respondida', mejor_score: c.mejor,\n              papers: `arXiv:${c.arxiv_id} ` + c.refs.map((r) => 'F' + r.f).join(','), citados: [...citados].join(','),\n              respuesta: bruto.slice(0, 1000), latencia_ms: Date.now() - new Date(c.recibido).getTime() } } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0053-4f00-a000-000000000053",
+      "name": "Sin fragmentos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        1850
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const c = $json;\nreturn { json: { chat_id: c.chat_id,\n  respuesta: `No encontré eso en el paper arXiv:${c.arxiv_id}. Pregunta otra cosa sobre él, o escribe /profundizar fin para volver a la biblioteca.`,\n  registro: { fecha: c.recibido, chat_id: c.chat_id, pregunta: c.pregunta, resultado: 'paper_rechazo_umbral',\n              mejor_score: c.mejor, papers: `arXiv:${c.arxiv_id}`, citados: '', respuesta: '',\n              latencia_ms: Date.now() - new Date(c.recibido).getTime() } } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0074-4f00-a000-000000000074",
+      "name": "Preparar búsqueda web",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        2150
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Recupera la pregunta guardada al rechazarla y aplica el límite diario de búsquedas web.\nconst LIMITE_WEB = 30; // Tavily gratis: 1,000 búsquedas al mes\nconst m = $json;\nconst est = $getWorkflowStaticData('global');\nest.web = est.web ?? {};\nconst pend = est.web[m.chat_id];\ndelete est.web[m.chat_id]; // un toque = una búsqueda\nconst hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });\nif (est.webUso?.fecha !== hoy) est.webUso = { fecha: hoy, usos: 0 };\nif (!pend || Date.now() > pend.hasta) return { json: { chat_id: m.chat_id, buscar: 1,\n  respuesta: '⌛ Esa búsqueda ya expiró. Vuelve a escribir la pregunta.' } };\nif (est.webUso.usos >= LIMITE_WEB) return { json: { chat_id: m.chat_id, buscar: 1,\n  respuesta: `⛔ Hoy ya hice ${LIMITE_WEB} búsquedas web (límite para cuidar la cuota gratuita). Vuelve a intentarlo mañana.` } };\nest.webUso.usos += 1;\nreturn { json: { chat_id: m.chat_id, recibido: m.recibido, pregunta: pend.pregunta, buscar: 0 } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0075-4f00-a000-000000000075",
+      "name": "¿Buscar en la web?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        920,
+        2150
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.buscar }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0076-4f00-a000-000000000076",
+      "name": "Buscar con Tavily",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        2100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "nnU4fE9twbWNlwUU",
+          "name": "Tavily · Radar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.pregunta, search_depth: 'basic', max_results: 5, include_answer: false }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0077-4f00-a000-000000000077",
+      "name": "Contexto web",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        2100
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const q = $('Preparar búsqueda web').item.json;\nconst dominio = (u) => (String(u ?? '').match(/^[a-z]+:\\/\\/([^\\/?#:]+)/i)?.[1] ?? '').replace(/^www\\./, '');\nconst refs = ($json.results ?? []).slice(0, 5).map((r, i) => ({ n: i + 1, titulo: String(r.title ?? '').trim(),\n  url: r.url, dominio: dominio(r.url), contenido: String(r.content ?? '').replace(/\\s+/g, ' ').slice(0, 700) }));\nreturn { json: { chat_id: q.chat_id, recibido: q.recibido, pregunta: q.pregunta, refs, hay: refs.length ? 0 : 1,\n  respuesta: refs.length ? '' : 'No pude obtener resultados de la web en este momento. Inténtalo más tarde.',\n  contexto: refs.map((r) => `[W${r.n}] ${r.titulo} (${r.dominio})\\n${r.contenido}`).join('\\n\\n') } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0078-4f00-a000-000000000078",
+      "name": "¿Hay resultados?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1580,
+        2100
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.hay }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0079-4f00-a000-000000000079",
+      "name": "Responder con la web",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1800,
+        2050
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Eres \"Radar RAG\". La pregunta no estaba en tu biblioteca de papers, así que el usuario pidió buscarla en la web.\nReglas:\n- Responde en español, en un máximo de 120 palabras, sin saludos ni introducciones.\n- Usa únicamente la información de los resultados de abajo. Cada afirmación lleva su propia cita, por ejemplo [W2].\n- Si los resultados se contradicen o no responden la pregunta, dilo con claridad.\n- Escribe en español correcto: con tildes, mayúscula al inicio de cada oración y nombres propios como aparecen en las fuentes.\n- Escribe texto plano: sin asteriscos, almohadillas ni otro formato Markdown.\n\nPregunta: {{ $json.pregunta }}\n\nResultados web:\n{{ $json.contexto }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0080-4f00-a000-000000000080",
+      "name": "Gemini (web)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1800,
+        2250
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0081-4f00-a000-000000000081",
+      "name": "Formatear (web)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        2050
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Red de seguridad: Flash Lite a veces omite tildes cuando el contexto está en inglés.\nconst PALABRAS = { metodo: 'método', metodos: 'métodos', ademas: 'además', tambien: 'también', segun: 'según',\n  mas: 'más', tecnica: 'técnica', tecnicas: 'técnicas', metrica: 'métrica', metricas: 'métricas', analisis: 'análisis',\n  numero: 'número', ultimo: 'último', ultimos: 'últimos', codigo: 'código', automatico: 'automático',\n  automatica: 'automática', asi: 'así', util: 'útil', facil: 'fácil', dificil: 'difícil', tambien: 'también',\n  rapido: 'rápido', estadistica: 'estadística', heuristica: 'heurística', semantica: 'semántica', semantico: 'semántico',\n  linguistico: 'lingüístico', categoria: 'categoría', categorias: 'categorías', estrategia: 'estrategia' };\nconst conMayus = (orig, nueva) => (orig[0] === orig[0].toUpperCase() ? nueva[0].toUpperCase() + nueva.slice(1) : nueva);\nconst tildes = (t) => String(t)\n  .replace(/\\b(estados?|estatal(?:es)?) del arte\\b/gi, 'estado del arte')\n  .replace(/\\bestándares estado del arte\\b/gi, 'resultados del estado del arte')\n  .replace(/\\b([A-Za-zñÑ]{2,})(c|s)ion\\b/g, (_, raiz, cs) => `${raiz}${cs}ión`)\n  .replace(/\\b[A-Za-z]+\\b/g, (w) => (PALABRAS[w.toLowerCase()] ? conMayus(w, PALABRAS[w.toLowerCase()]) : w));\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst c = $('Contexto web').item.json;\nconst bruto = tildes(String($json.text ?? '').trim());\nconst citados = new Set();\nconst cuerpo = esc(bruto).replace(/\\[((?:W\\d+\\s*,?\\s*)+)\\]/g, (_, g) => g.match(/\\d+/g).map((d) => {\n  const r = c.refs[Number(d) - 1];\n  if (!r) return '';\n  citados.add(r.n);\n  return `<a href=\"${r.url}\">[W${r.n}]</a>`;\n}).join(''));\nconst lineas = ['🌐 <b>Respuesta de la web</b>', '⚠️ <i>No verificada: viene de internet, no de la biblioteca de papers.</i>', '', cuerpo, '', '🔗 <b>Páginas</b>'];\nfor (const r of c.refs.filter((r) => citados.has(r.n) || !citados.size)) {\n  lineas.push(`[W${r.n}] <a href=\"${r.url}\">${esc(r.titulo.slice(0, 70))}</a>` + (r.dominio ? ` (${esc(r.dominio)})` : ''));\n}\nreturn { json: { chat_id: c.chat_id, respuesta: lineas.join('\\n'),\n  registro: { fecha: c.recibido, chat_id: c.chat_id, pregunta: c.pregunta, resultado: 'web', mejor_score: '',\n              papers: c.refs.map((r) => r.dominio).join(' | '), citados: [...citados].join(','),\n              respuesta: bruto.slice(0, 1000), latencia_ms: Date.now() - new Date(c.recibido).getTime() } } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0013-4f00-a000-000000000013",
+      "name": "Escribiendo…",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        950
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "chat",
+        "operation": "sendChatAction",
+        "chatId": "={{ $json.chat_id }}",
+        "action": "typing"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0014-4f00-a000-000000000014",
+      "name": "Embedding de la pregunta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        780
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.texto }] }, taskType: 'RETRIEVAL_QUERY' }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0015-4f00-a000-000000000015",
+      "name": "Buscar en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        780
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.embedding.values, limit: 5, with_vector: false, with_payload: ['arxiv_id', 'titulo', 'resumen', 'url', 'publicado', 'año', 'venue', 'journal_ref', 'comment', 'fuente'] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "a7b8c9d0-0016-4f00-a000-000000000016",
+      "name": "Preparar contexto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        780
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Decide si hay papers suficientemente parecidos y arma el contexto numerado para el modelo.\nconst UMBRAL = 0.52;\nconst m = $('Interpretar mensaje').item.json;\nconst puntos = $json.result?.points ?? [];\nconst nota = (p) => {\n  const acept = String(p.comment ?? '').match(/\\b(?:accepted|to appear)\\s+(?:at|by|to|in)\\s+([^.;]+)/i);\n  if (acept) return `Aceptado en ${acept[1].trim()}`;\n  if (p.journal_ref) return `Publicado en ${p.journal_ref}`;\n  if (p.venue && !/^(arxiv(\\.org)?|corr)$/i.test(p.venue.trim())) return `Publicado en ${p.venue}`;\n  return '';\n};\nconst refs = puntos.map((pt, i) => ({\n  n: i + 1, score: Number(pt.score.toFixed(3)), arxiv_id: pt.payload.arxiv_id ?? '', titulo: pt.payload.titulo,\n  url: pt.payload.url, año: String(pt.payload.año || String(pt.payload.publicado ?? '').slice(0, 4)),\n  nota: nota(pt.payload), resumen: pt.payload.resumen,\n}));\nconst mejor = refs[0]?.score ?? 0;\n// Rescate por nombre: \"¿Qué es Reflexion?\" da similitud baja aunque el paper esté primero.\nconst norm = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();\nconst preguntaN = ` ${norm(m.texto)} `;\nconst porNombre = refs.some((r) => {\n  const nombre = norm(String(r.titulo).split(':')[0]);\n  return nombre.length >= 4 && nombre.split(' ').length <= 4 && preguntaN.includes(` ${nombre} `);\n});\nconst contexto = refs.map((r) =>\n  `[P${r.n}] ${r.titulo} (${r.año}${r.nota ? '; ' + r.nota : ''})\\nResumen: ${r.resumen}`).join('\\n\\n');\nreturn { json: { chat_id: m.chat_id, pregunta: m.texto, recibido: m.recibido, mejor, por_nombre: porNombre,\n                 suficiente: mejor >= UMBRAL || porNombre,\n                 refs, contexto } };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0017-4f00-a000-000000000017",
+      "name": "¿Hay papers parecidos?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1360,
+        780
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.suficiente ? 0 : 1 }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0018-4f00-a000-000000000018",
+      "name": "Responder con Flash Lite",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1580,
+        700
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Eres \"Radar RAG\", un bot de Telegram que responde dudas sobre investigación de RAG y agentes de IA usando solo los papers de su biblioteca.\nReglas:\n- Responde en español, en un máximo de 150 palabras, sin saludos ni introducciones.\n- Usa únicamente la información de los papers de abajo. Cada afirmación lleva su propia cita con la etiqueta del paper, por ejemplo [P2].\n- Presenta los hallazgos como lo que dicen los autores, no como hechos comprobados; varía la redacción (\"Según [P1]…\", \"Los autores de [P2] proponen…\", \"[P3] reporta…\") y no empieces dos oraciones seguidas igual.\n- Escribe en español correcto: con tildes (correlación, más, además, recuperación), mayúscula al inicio de cada oración y siglas y nombres propios tal como aparecen en los papers (RAG, LLM, Self-RAG, QDRAG).\n- Traduce \"state of the art\" como \"estado del arte\" (por ejemplo, \"resultados del estado del arte\"); nunca como \"estatal\".\n- Si los papers no responden la pregunta, contesta exactamente: \"No encontré esto en los papers de mi biblioteca.\" y nada más.\n- Escribe texto plano: sin asteriscos, almohadillas ni otro formato Markdown.\n\nPregunta: {{ $json.pregunta }}\n\nPapers:\n{{ $json.contexto }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0019-4f00-a000-000000000019",
+      "name": "Gemini (respuesta)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1580,
+        900
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0020-4f00-a000-000000000020",
+      "name": "Formatear respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        700
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Red de seguridad: Flash Lite a veces omite tildes cuando el contexto está en inglés.\nconst PALABRAS = { metodo: 'método', metodos: 'métodos', ademas: 'además', tambien: 'también', segun: 'según',\n  mas: 'más', tecnica: 'técnica', tecnicas: 'técnicas', metrica: 'métrica', metricas: 'métricas', analisis: 'análisis',\n  numero: 'número', ultimo: 'último', ultimos: 'últimos', codigo: 'código', automatico: 'automático',\n  automatica: 'automática', asi: 'así', util: 'útil', facil: 'fácil', dificil: 'difícil', tambien: 'también',\n  rapido: 'rápido', estadistica: 'estadística', heuristica: 'heurística', semantica: 'semántica', semantico: 'semántico',\n  linguistico: 'lingüístico', categoria: 'categoría', categorias: 'categorías', estrategia: 'estrategia' };\nconst conMayus = (orig, nueva) => (orig[0] === orig[0].toUpperCase() ? nueva[0].toUpperCase() + nueva.slice(1) : nueva);\nconst tildes = (t) => String(t)\n  .replace(/\\b(estados?|estatal(?:es)?) del arte\\b/gi, 'estado del arte')\n  .replace(/\\bestándares estado del arte\\b/gi, 'resultados del estado del arte')\n  .replace(/\\b([A-Za-zñÑ]{2,})(c|s)ion\\b/g, (_, raiz, cs) => `${raiz}${cs}ión`)\n  .replace(/\\b[A-Za-z]+\\b/g, (w) => (PALABRAS[w.toLowerCase()] ? conMayus(w, PALABRAS[w.toLowerCase()]) : w));\n// Convierte las citas [P#] en enlaces, añade la lista de fuentes y, si está activo, el modo transparente.\nconst c = $('Preparar contexto').item.json;\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst bruto = tildes(String($json.text ?? '').trim());\nconst rechazo = /no encontré esto en los papers/i.test(bruto);\nconst citados = new Set();\nlet cuerpo = esc(bruto).replace(/\\[((?:P\\d+\\s*,?\\s*)+)\\]/g, (_, grupo) => grupo.match(/\\d+/g).map((d) => {\n  const r = c.refs[Number(d) - 1];\n  if (!r) return '';\n  citados.add(r.n);\n  return `<a href=\"${r.url}\">[${r.n}]</a>`;\n}).join(''));\nconst lineas = [rechazo ? cuerpo + ' Si quieres, lo busco en la web (respuesta no verificada).' : cuerpo];\nif (!rechazo && citados.size) {\n  lineas.push('', '📚 <b>Fuentes</b>');\n  for (const r of c.refs.filter((r) => citados.has(r.n))) {\n    const id = r.arxiv_id ? ` · arXiv:${r.arxiv_id}` : '';\n    lineas.push(`[${r.n}] <a href=\"${r.url}\">${esc(r.titulo)}</a> (${r.año}${id})${r.nota ? '\\n     📌 ' + esc(r.nota) : ''}`);\n  }\n}\nconst fuentesOn = Boolean(($getWorkflowStaticData('global').fuentes ?? {})[c.chat_id]);\nif (fuentesOn) {\n  lineas.push('', '🔎 <b>Recuperados</b> (similitud)');\n  for (const r of c.refs) lineas.push(`P${r.n} · ${r.score.toFixed(3)} · ${esc(r.titulo.slice(0, 60))}`);\n}\n// Un botón por fuente citada que tenga versión en arXiv (sin PDF no hay texto completo que procesar).\n// Plan B: se guarda la pregunta 15 minutos y se ofrece buscarla en la web.\nconst guardarParaWeb = (chat, pregunta) => {\n  const est = $getWorkflowStaticData('global');\n  est.web = est.web ?? {};\n  est.web[chat] = { pregunta, hasta: Date.now() + 15 * 60 * 1000 };\n  return [{ texto: '🌐 Buscar en la web', dato: 'w' }];\n};\nconst botones = rechazo ? guardarParaWeb(c.chat_id, c.pregunta) : c.refs.filter((r) => citados.has(r.n) && r.arxiv_id).slice(0, 3)\n  .map((r) => ({ texto: `🔍 [${r.n}] ${r.titulo.slice(0, 45)}`, dato: `p:${r.arxiv_id}` }));\nreturn { json: {\n  chat_id: c.chat_id, respuesta: lineas.join('\\n'), botones,\n  registro: { fecha: c.recibido, chat_id: c.chat_id, pregunta: c.pregunta, resultado: rechazo ? 'rechazo_modelo' : 'respondida',\n              mejor_score: c.mejor, papers: c.refs.map((r) => r.arxiv_id || r.titulo.slice(0, 40)).join(' | '),\n              citados: [...citados].join(','), respuesta: bruto.slice(0, 1000),\n              latencia_ms: Date.now() - new Date(c.recibido).getTime() },\n} };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0021-4f00-a000-000000000021",
+      "name": "Respuesta sin papers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        950
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Ningún paper supera el umbral: se responde sin llamar al modelo (no hay en qué apoyarse).\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst fuentesOn = Boolean(($getWorkflowStaticData('global').fuentes ?? {})[$json.chat_id]);\n// Plan B: se guarda la pregunta 15 minutos y se ofrece buscarla en la web.\nconst guardarParaWeb = (chat, pregunta) => {\n  const est = $getWorkflowStaticData('global');\n  est.web = est.web ?? {};\n  est.web[chat] = { pregunta, hasta: Date.now() + 15 * 60 * 1000 };\n  return [{ texto: '🌐 Buscar en la web', dato: 'w' }];\n};\nlet respuesta = 'No encontré papers sobre eso en mi biblioteca. Si quieres, lo busco en la web (respuesta no verificada).';\nif (fuentesOn) respuesta += `\\n\\n🔎 Mejor similitud: ${$json.mejor.toFixed(3)} (umbral 0.52)\\n` +\n  $json.refs.slice(0, 3).map((r) => `P${r.n} · ${r.score.toFixed(3)} · ${esc(r.titulo.slice(0, 60))}`).join('\\n');\nreturn { json: {\n  chat_id: $json.chat_id, respuesta, botones: guardarParaWeb($json.chat_id, $json.pregunta),\n  registro: { fecha: $json.recibido, chat_id: $json.chat_id, pregunta: $json.pregunta, resultado: 'rechazo_umbral',\n              mejor_score: $json.mejor, papers: $json.refs.map((r) => r.arxiv_id || r.titulo.slice(0, 40)).join(' | '),\n              citados: '', respuesta: '', latencia_ms: Date.now() - new Date($json.recibido).getTime() },\n} };\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0022-4f00-a000-000000000022",
+      "name": "Enviar a Telegram",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2100,
+        450
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 4,
+        "output": "={{ Math.min(($json.botones ?? []).length, 3) }}"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0070-4f00-a000-000000000070",
+      "name": "Enviar (sin botones)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2320,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.respuesta }}",
+        "replyMarkup": "none",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0071-4f00-a000-000000000071",
+      "name": "Enviar (1 botón)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2320,
+        450
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.respuesta }}",
+        "replyMarkup": "inlineKeyboard",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        },
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.botones[0].texto }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.botones[0].dato }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0072-4f00-a000-000000000072",
+      "name": "Enviar (2 botones)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2320,
+        600
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.respuesta }}",
+        "replyMarkup": "inlineKeyboard",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        },
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.botones[0].texto }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.botones[0].dato }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.botones[1].texto }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.botones[1].dato }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0073-4f00-a000-000000000073",
+      "name": "Enviar (3 botones)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2320,
+        750
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "JfZBn0JkN4YPprhJ",
+          "name": "Telegram · Radar"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.respuesta }}",
+        "replyMarkup": "inlineKeyboard",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        },
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.botones[0].texto }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.botones[0].dato }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.botones[1].texto }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.botones[1].dato }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.botones[2].texto }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.botones[2].dato }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a7b8c9d0-0023-4f00-a000-000000000023",
+      "name": "Fila de registro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        850
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.all().map(({ json }) => ({ json: json.registro }));\n"
+      }
+    },
+    {
+      "id": "a7b8c9d0-0024-4f00-a000-000000000024",
+      "name": "Registrar consulta",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2320,
+        850
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "consultas"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn",
+          "cellFormat": "RAW"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Gemini (semana)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Resumir semana",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (paper)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Responder sobre el paper",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (web)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Responder con la web",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (respuesta)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Responder con Flash Lite",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensaje de Telegram": {
+      "main": [
+        [
+          {
+            "node": "Interpretar mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interpretar mensaje": {
+      "main": [
+        [
+          {
+            "node": "Ruta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ruta": {
+      "main": [
+        [
+          {
+            "node": "No autorizado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ayuda",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Recientes en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fuentes on/off",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Interpretar profundizar",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "¿Viene de un botón?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escribiendo…",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Embedding de la pregunta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escribiendo… (paper)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Embedding (paper)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Viene de un botón?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Escribiendo…",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Preparar búsqueda web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar búsqueda web": {
+      "main": [
+        [
+          {
+            "node": "¿Buscar en la web?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Buscar en la web?": {
+      "main": [
+        [
+          {
+            "node": "Buscar con Tavily",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar con Tavily": {
+      "main": [
+        [
+          {
+            "node": "Contexto web",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contexto web": {
+      "main": [
+        [
+          {
+            "node": "¿Hay resultados?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay resultados?": {
+      "main": [
+        [
+          {
+            "node": "Responder con la web",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder con la web": {
+      "main": [
+        [
+          {
+            "node": "Formatear (web)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear (web)": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fila de registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recientes en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Preparar semana",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar semana": {
+      "main": [
+        [
+          {
+            "node": "Resumir semana",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumir semana": {
+      "main": [
+        [
+          {
+            "node": "Formatear semana",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding de la pregunta": {
+      "main": [
+        [
+          {
+            "node": "Buscar en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Preparar contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar contexto": {
+      "main": [
+        [
+          {
+            "node": "¿Hay papers parecidos?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder con Flash Lite": {
+      "main": [
+        [
+          {
+            "node": "Formatear respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fila de registro": {
+      "main": [
+        [
+          {
+            "node": "Registrar consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interpretar profundizar": {
+      "main": [
+        [
+          {
+            "node": "Acción de profundizar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Título en la biblioteca": {
+      "main": [
+        [
+          {
+            "node": "Fragmentos en caché",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fragmentos en caché": {
+      "main": [
+        [
+          {
+            "node": "Decidir indexación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidir indexación": {
+      "main": [
+        [
+          {
+            "node": "¿Indexar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar PDF": {
+      "main": [
+        [
+          {
+            "node": "Extraer texto del PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer texto del PDF": {
+      "main": [
+        [
+          {
+            "node": "Fragmentar texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fragmentar texto": {
+      "main": [
+        [
+          {
+            "node": "¿Texto válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding de fragmentos": {
+      "main": [
+        [
+          {
+            "node": "Armar puntos (fulltext)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar puntos (fulltext)": {
+      "main": [
+        [
+          {
+            "node": "Agrupar fragmentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar fragmentos": {
+      "main": [
+        [
+          {
+            "node": "Guardar fragmentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar fragmentos": {
+      "main": [
+        [
+          {
+            "node": "Activar paper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding (paper)": {
+      "main": [
+        [
+          {
+            "node": "Buscar en el paper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar en el paper": {
+      "main": [
+        [
+          {
+            "node": "Contexto del paper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contexto del paper": {
+      "main": [
+        [
+          {
+            "node": "¿Hay fragmentos parecidos?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder sobre el paper": {
+      "main": [
+        [
+          {
+            "node": "Formatear (paper)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar a Telegram": {
+      "main": [
+        [
+          {
+            "node": "Enviar (sin botones)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar (1 botón)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar (2 botones)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar (3 botones)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay papers parecidos?": {
+      "main": [
+        [
+          {
+            "node": "Responder con Flash Lite",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respuesta sin papers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción de profundizar": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Paper elegido",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Embedding del nombre",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paper elegido": {
+      "main": [
+        [
+          {
+            "node": "Título en la biblioteca",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding del nombre": {
+      "main": [
+        [
+          {
+            "node": "Buscar por nombre",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar por nombre": {
+      "main": [
+        [
+          {
+            "node": "Elegir paper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Elegir paper": {
+      "main": [
+        [
+          {
+            "node": "¿Encontrado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Encontrado?": {
+      "main": [
+        [
+          {
+            "node": "Paper elegido",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Viene de un botón?": {
+      "main": [
+        [
+          {
+            "node": "Responder al botón",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Indexar?": {
+      "main": [
+        [
+          {
+            "node": "Activar paper",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aviso procesando",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Descargar PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Texto válido?": {
+      "main": [
+        [
+          {
+            "node": "Embedding de fragmentos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay fragmentos parecidos?": {
+      "main": [
+        [
+          {
+            "node": "Responder sobre el paper",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sin fragmentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No autorizado": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ayuda": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear semana": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fuentes on/off": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Activar paper": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear respuesta": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fila de registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respuesta sin papers": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fila de registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear (paper)": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fila de registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sin fragmentos": {
+      "main": [
+        [
+          {
+            "node": "Enviar a Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fila de registro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

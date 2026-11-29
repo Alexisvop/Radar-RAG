@@ -1,0 +1,143 @@
+{
+  "id": "radarP2PruebaLLM",
+  "name": "P2 · Prueba LLM (resumen y embeddings)",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "d3e4f5a6-0001-4c80-9b33-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 100],
+      "parameters": {}
+    },
+    {
+      "id": "d3e4f5a6-0002-4c80-9b33-000000000002",
+      "name": "Consultar arXiv (3 papers)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 100],
+      "parameters": {
+        "method": "GET",
+        "url": "https://export.arxiv.org/api/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "search_query",
+              "value": "(cat:cs.CL OR cat:cs.AI OR cat:cs.IR) AND (abs:\"retrieval augmented\" OR abs:\"retrieval-augmented\" OR abs:RAG OR abs:\"LLM agent\" OR abs:agentic)"
+            },
+            { "name": "sortBy", "value": "submittedDate" },
+            { "name": "sortOrder", "value": "descending" },
+            { "name": "max_results", "value": "3" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": { "responseFormat": "text", "outputPropertyName": "data" }
+          }
+        }
+      }
+    },
+    {
+      "id": "d3e4f5a6-0003-4c80-9b33-000000000003",
+      "name": "XML a JSON",
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [480, 100],
+      "parameters": { "mode": "xmlToJson", "dataPropertyName": "data", "options": {} }
+    },
+    {
+      "id": "d3e4f5a6-0004-4c80-9b33-000000000004",
+      "name": "Normalizar papers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 100],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Misma normalización que W1.\nconst asArray = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);\nconst clean = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim();\nconst entries = asArray(($input.first().json.feed ?? {}).entry);\nreturn entries.map((e) => {\n  const absUrl = clean(e.id);\n  const versioned = absUrl.split('/abs/')[1] ?? absUrl;\n  return {\n    json: {\n      arxiv_id: versioned.replace(/v\\d+$/, ''),\n      titulo: clean(e.title),\n      resumen: clean(e.summary),\n      url: absUrl.replace(/v\\d+$/, '').replace(/^http:/, 'https:'),\n    },\n  };\n});\n"
+      }
+    },
+    {
+      "id": "d3e4f5a6-0005-4c80-9b33-000000000005",
+      "name": "Resumir en español",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [980, 0],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Eres un asistente que resume papers de IA para estudiantes universitarios.\nResume el siguiente paper en español en exactamente 3 viñetas: problema, método y resultado.\nUsa solo la información del resumen. Si algo no aparece, escribe \"no se indica\"; no lo inventes.\n\nTítulo: {{ $json.titulo }}\nResumen: {{ $json.resumen }}"
+      }
+    },
+    {
+      "id": "d3e4f5a6-0006-4c80-9b33-000000000006",
+      "name": "Gemini (texto)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [980, 220],
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": { "temperature": 0.2 }
+      },
+      "credentials": {
+        "googlePalmApi": { "id": "jgngRK3epsrQnnqY", "name": "Gemini · Radar" }
+      }
+    },
+    {
+      "id": "d3e4f5a6-0007-4c80-9b33-000000000007",
+      "name": "Embedding del paper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 420],
+      "notes": "Texto indexado = título + resumen. taskType RETRIEVAL_DOCUMENT para documentos del corpus.",
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.titulo + '\\n\\n' + $json.resumen }] }, taskType: 'RETRIEVAL_DOCUMENT' }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "googlePalmApi": { "id": "jgngRK3epsrQnnqY", "name": "Gemini · Radar" }
+      }
+    },
+    {
+      "id": "d3e4f5a6-0008-4c80-9b33-000000000008",
+      "name": "Reporte de embeddings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1240, 420],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Empareja cada vector con su paper y muestra la dimensión.\nconst papers = $('Normalizar papers').all();\nreturn $input.all().map((it, i) => {\n  const v = it.json.embedding?.values ?? [];\n  return {\n    json: {\n      arxiv_id: papers[i]?.json.arxiv_id,\n      dimension: v.length,\n      primeros_valores: v.slice(0, 5),\n    },\n  };\n});\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [[{ "node": "Consultar arXiv (3 papers)", "type": "main", "index": 0 }]]
+    },
+    "Consultar arXiv (3 papers)": {
+      "main": [[{ "node": "XML a JSON", "type": "main", "index": 0 }]]
+    },
+    "XML a JSON": {
+      "main": [[{ "node": "Normalizar papers", "type": "main", "index": 0 }]]
+    },
+    "Normalizar papers": {
+      "main": [[
+        { "node": "Resumir en español", "type": "main", "index": 0 },
+        { "node": "Embedding del paper", "type": "main", "index": 0 }
+      ]]
+    },
+    "Gemini (texto)": {
+      "ai_languageModel": [[{ "node": "Resumir en español", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Embedding del paper": {
+      "main": [[{ "node": "Reporte de embeddings", "type": "main", "index": 0 }]]
+    }
+  }
+}

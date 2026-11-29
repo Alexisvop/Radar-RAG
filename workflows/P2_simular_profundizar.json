@@ -1,0 +1,389 @@
+{
+  "id": "radarP2Profundiz",
+  "name": "P2 · Simulación de /profundizar (sin Telegram ni Qdrant)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "f5a6b7c8-0001-4ea2-9d55-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f5a6b7c8-0002-4ea2-9d55-000000000002",
+      "name": "Mensaje simulado de Telegram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Simula lo que llegaría desde Telegram: el comando y, después, las preguntas del usuario.\nreturn [{\n  json: {\n    message: { chat: { id: 0 }, text: '/profundizar 2611.34875' },\n    preguntas: [\n      '¿Qué tan bien funciona la poda de parches con DRA? Dame precisión y recall.',\n      '¿Por qué los agentes de código hacen ediciones innecesarias?',\n      '¿Cuál es la receta de los chilaquiles verdes?',\n    ],\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "f5a6b7c8-0003-4ea2-9d55-000000000003",
+      "name": "Interpretar comando",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Valida el comando y arma la URL del PDF.\nconst texto = String($json.message?.text ?? '').trim();\nconst m = texto.match(/^\\/profundizar\\s+(\\d{4}\\.\\d{4,5})(v\\d+)?$/i);\nif (!m) {\n  throw new Error('Uso: /profundizar <id de arXiv>, por ejemplo /profundizar 2611.34875');\n}\nreturn { json: { arxiv_id: m[1], pdf_url: `https://arxiv.org/pdf/${m[1]}` } };\n"
+      }
+    },
+    {
+      "id": "f5a6b7c8-0004-4ea2-9d55-000000000004",
+      "name": "Descargar PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.pdf_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "f5a6b7c8-0005-4ea2-9d55-000000000005",
+      "name": "Extraer texto del PDF",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {
+          "joinPages": true
+        }
+      }
+    },
+    {
+      "id": "f5a6b7c8-0006-4ea2-9d55-000000000006",
+      "name": "Fragmentar texto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Limpia el texto del PDF, quita la bibliografía y lo parte en fragmentos con solapamiento.\nconst { arxiv_id } = $('Interpretar comando').first().json;\nconst bruto = String($input.first().json.text ?? '');\nconst texto = bruto.replace(/-\\n(?=[a-z])/g, '').replace(/\\s+/g, ' ').trim();\n\n// La bibliografía no aporta a las respuestas y gasta cuota de embeddings.\nconst iRef = texto.lastIndexOf(' References ');\nconst cuerpo = iRef > texto.length * 0.5 ? texto.slice(0, iRef) : texto;\n\nconst TAM = 1000;    // caracteres por fragmento\nconst SOLAPE = 150;  // caracteres compartidos con el fragmento anterior\nconst MAX = 90;      // tope de seguridad para la cuota diaria\n\nconst frags = [];\nlet ini = 0;\nwhile (ini < cuerpo.length && frags.length < MAX) {\n  let fin = Math.min(ini + TAM, cuerpo.length);\n  if (fin < cuerpo.length) {\n    const esp = cuerpo.lastIndexOf(' ', fin);\n    if (esp > ini + TAM * 0.6) fin = esp;\n  }\n  frags.push(cuerpo.slice(ini, fin).trim());\n  if (fin >= cuerpo.length) break;\n  const sig = cuerpo.indexOf(' ', fin - SOLAPE);\n  ini = sig > 0 && sig < fin ? sig + 1 : fin - SOLAPE;\n}\n\nreturn frags.map((t, k) => ({\n  json: {\n    arxiv_id,\n    fragmento: `F${k + 1}`,\n    texto: t,\n    caracteres_pdf: texto.length,\n    caracteres_sin_bibliografia: cuerpo.length,\n    recortado_por_tope: frags.length >= MAX,\n  },\n}));\n"
+      }
+    },
+    {
+      "id": "f5a6b7c8-0007-4ea2-9d55-000000000007",
+      "name": "Embedding de fragmentos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.texto }] }, taskType: 'RETRIEVAL_DOCUMENT' }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 700
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "f5a6b7c8-0008-4ea2-9d55-000000000008",
+      "name": "Preguntas del usuario",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Cuando el índice está listo, llegan las preguntas del usuario.\nreturn $('Mensaje simulado de Telegram').first().json.preguntas.map((pregunta) => ({ json: { pregunta } }));\n"
+      }
+    },
+    {
+      "id": "f5a6b7c8-0009-4ea2-9d55-000000000009",
+      "name": "Embedding de la pregunta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: { parts: [{ text: $json.pregunta }] }, taskType: 'RETRIEVAL_QUERY' }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 700
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "f5a6b7c8-0010-4ea2-9d55-000000000010",
+      "name": "Recuperar fragmentos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Búsqueda vectorial en memoria: similitud coseno entre la pregunta y cada fragmento.\nconst frags = $('Fragmentar texto').all().map((i) => i.json);\nconst vecs = $('Embedding de fragmentos').all().map((i) => i.json.embedding.values);\nconst preguntas = $('Preguntas del usuario').all().map((i) => i.json.pregunta);\nconst TOP = 4;\n\nconst coseno = (a, b) => {\n  let p = 0, na = 0, nb = 0;\n  for (let k = 0; k < a.length; k++) { p += a[k] * b[k]; na += a[k] * a[k]; nb += b[k] * b[k]; }\n  return p / Math.sqrt(na * nb);\n};\n\nreturn $input.all().map((it, q) => {\n  const v = it.json.embedding.values;\n  const ranking = vecs\n    .map((fv, k) => ({ k, score: coseno(v, fv) }))\n    .sort((a, b) => b.score - a.score)\n    .slice(0, TOP);\n  return {\n    json: {\n      pregunta: preguntas[q],\n      arxiv_id: frags[0].arxiv_id,\n      contexto: ranking.map((r) => `[${frags[r.k].fragmento}] ${frags[r.k].texto}`).join('\\n\\n'),\n      recuperados: ranking.map((r) => ({\n        fragmento: frags[r.k].fragmento,\n        score: Number(r.score.toFixed(3)),\n        inicio: frags[r.k].texto.slice(0, 90),\n      })),\n    },\n  };\n});\n"
+      }
+    },
+    {
+      "id": "f5a6b7c8-0011-4ea2-9d55-000000000011",
+      "name": "Responder con Flash Lite",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Eres \"Radar RAG\", un bot de Telegram que responde dudas sobre papers de IA.\nResponde en español, en un máximo de 120 palabras, sin saludos ni introducciones.\nUsa únicamente los fragmentos del paper arXiv:{{ $json.arxiv_id }} que aparecen abajo y cita cada afirmación con su etiqueta, por ejemplo [F3].\nSi los fragmentos no contienen la respuesta, contesta exactamente: \"No encontré esa información en el paper arXiv:{{ $json.arxiv_id }}.\" y nada más.\n\nPregunta: {{ $json.pregunta }}\n\nFragmentos:\n{{ $json.contexto }}"
+      }
+    },
+    {
+      "id": "f5a6b7c8-0012-4ea2-9d55-000000000012",
+      "name": "Gemini Flash Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        500
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "jgngRK3epsrQnnqY",
+          "name": "Gemini · Radar"
+        }
+      }
+    },
+    {
+      "id": "f5a6b7c8-0013-4ea2-9d55-000000000013",
+      "name": "Mensajes para Telegram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Arma los mensajes que el bot mandaría por Telegram (modo transparente: fragmentos y puntuación).\nconst rec = $('Recuperar fragmentos').all().map((i) => i.json);\nconst nFrags = $('Fragmentar texto').all().length;\nconst id = rec[0].arxiv_id;\n\nconst mensajes = [{\n  json: {\n    tipo: 'confirmación',\n    texto: `📄 Procesé arXiv:${id}: ${nFrags} fragmentos indexados. Ya puedes preguntar sobre este paper.`,\n  },\n}];\n\n$input.all().forEach((it, q) => {\n  const fuentes = rec[q].recuperados.map((r) => `${r.fragmento} (${r.score})`).join(', ');\n  mensajes.push({\n    json: {\n      tipo: 'respuesta',\n      pregunta: rec[q].pregunta,\n      texto: `${String(it.json.text).trim()}\\n\\n🔎 Fuentes: https://arxiv.org/abs/${id} · ${fuentes}`,\n      recuperados: rec[q].recuperados,\n    },\n  });\n});\nreturn mensajes;\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Mensaje simulado de Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensaje simulado de Telegram": {
+      "main": [
+        [
+          {
+            "node": "Interpretar comando",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interpretar comando": {
+      "main": [
+        [
+          {
+            "node": "Descargar PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar PDF": {
+      "main": [
+        [
+          {
+            "node": "Extraer texto del PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer texto del PDF": {
+      "main": [
+        [
+          {
+            "node": "Fragmentar texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fragmentar texto": {
+      "main": [
+        [
+          {
+            "node": "Embedding de fragmentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding de fragmentos": {
+      "main": [
+        [
+          {
+            "node": "Preguntas del usuario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preguntas del usuario": {
+      "main": [
+        [
+          {
+            "node": "Embedding de la pregunta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding de la pregunta": {
+      "main": [
+        [
+          {
+            "node": "Recuperar fragmentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recuperar fragmentos": {
+      "main": [
+        [
+          {
+            "node": "Responder con Flash Lite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder con Flash Lite": {
+      "main": [
+        [
+          {
+            "node": "Mensajes para Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Flash Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Responder con Flash Lite",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

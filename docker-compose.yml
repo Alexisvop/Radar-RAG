@@ -1,0 +1,27 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    env_file: .env
+    environment:
+      - TZ=${GENERIC_TIMEZONE}
+      - N8N_RUNNERS_ENABLED=true
+      # Nombre nuevo de WEBHOOK_URL en n8n; se toma del mismo valor de .env
+      - N8N_WEBHOOK_URL=${WEBHOOK_URL}
+      # Permite usar $env.QDRANT_URL en los flujos (la URL no se guarda en git).
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+    volumes:
+      - ./n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+
+  # Túnel HTTPS temporal para que Telegram pueda llamar al webhook de n8n.
+  # La URL cambia en cada reinicio: hay que copiarla a WEBHOOK_URL en .env.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    # No arranca solo: su URL cambia en cada inicio. Usar ./scripts/iniciar_tunel.sh
+    restart: "no"
+    command: tunnel --no-autoupdate --url http://n8n:5678
+    depends_on:
+      - n8n

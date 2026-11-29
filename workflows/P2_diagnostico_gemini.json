@@ -1,0 +1,67 @@
+{
+  "id": "radarP2Diagnost1",
+  "name": "P2 · Diagnóstico de cuota Gemini",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "e4f5a6b7-0001-4d91-8c44-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "e4f5a6b7-0002-4d91-8c44-000000000002",
+      "name": "Modelos a probar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Una petición mínima por modelo para ver si la cuota gratuita lo permite.\nconst texto = { contents: [{ parts: [{ text: 'Responde solo con la palabra: listo' }] }] };\nconst emb = { content: { parts: [{ text: 'retrieval-augmented generation' }] } };\nconst pruebas = [\n  ['models/gemini-3.8-flash', 'generateContent', texto],\n  ['models/gemini-3.5-flash', 'generateContent', texto],\n  ['models/gemini-3.5-flash-lite', 'generateContent', texto],\n  ['models/gemini-2.5-flash', 'generateContent', texto],\n  ['models/gemini-2.5-flash-lite', 'generateContent', texto],\n  ['models/gemini-embedding-2', 'embedContent', emb],\n  ['models/gemini-embedding-001', 'embedContent', emb],\n];\nreturn pruebas.map(([modelo, metodo, body]) => ({ json: { modelo, metodo, body } }));\n"
+      }
+    },
+    {
+      "id": "e4f5a6b7-0003-4d91-8c44-000000000003",
+      "name": "Llamar a Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/{{ $json.modelo }}:{{ $json.metodo }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "batching": { "batch": { "batchSize": 1, "batchInterval": 1500 } },
+          "response": { "response": { "fullResponse": true, "neverError": true } },
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "googlePalmApi": { "id": "jgngRK3epsrQnnqY", "name": "Gemini · Radar" }
+      }
+    },
+    {
+      "id": "e4f5a6b7-0004-4d91-8c44-000000000004",
+      "name": "Resumen del diagnóstico",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pedidos = $('Modelos a probar').all();\nreturn $input.all().map((it, i) => {\n  const b = it.json.body ?? {};\n  return {\n    json: {\n      modelo: pedidos[i].json.modelo,\n      estado_http: it.json.statusCode,\n      respuesta: b.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') ?? null,\n      dimension: b.embedding?.values?.length ?? null,\n      error: b.error ? `${b.error.status}: ${String(b.error.message).slice(0, 220)}` : null,\n    },\n  };\n});\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": { "main": [[{ "node": "Modelos a probar", "type": "main", "index": 0 }]] },
+    "Modelos a probar": { "main": [[{ "node": "Llamar a Gemini", "type": "main", "index": 0 }]] },
+    "Llamar a Gemini": { "main": [[{ "node": "Resumen del diagnóstico", "type": "main", "index": 0 }]] }
+  }
+}

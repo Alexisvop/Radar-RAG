@@ -1,0 +1,168 @@
+{
+  "id": "radarP3Estado001",
+  "name": "P3 · Estado de la base (sin embeddings)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "f6a7b8c9-0001-4f00-a000-000000000001",
+      "name": "Ejecución manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f6a7b8c9-0002-4f00-a000-000000000002",
+      "name": "Contar en Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/points/count",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ exact: true }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "f6a7b8c9-0003-4f00-a000-000000000003",
+      "name": "Papers por fuente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "qdrantApi": {
+          "id": "mRqX6FdSPwA3fLQQ",
+          "name": "Qdrant · Radar"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.QDRANT_URL.replace(/\\/$/, '') }}/collections/papers/facet",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "qdrantApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ key: 'fuente', exact: true }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "f6a7b8c9-0004-4f00-a000-000000000004",
+      "name": "Leer hoja",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        660,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleApi": {
+          "id": "6wHkFv1AhAqZ8iRY",
+          "name": "Sheets · Radar"
+        }
+      },
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "papers"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f6a7b8c9-0005-4f00-a000-000000000005",
+      "name": "Estado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const filas = $('Leer hoja').all().map((i) => i.json).filter((r) => r.titulo);\nconst fuentesHoja = {};\nfor (const r of filas) fuentesHoja[r.fuente || '(vacía)'] = (fuentesHoja[r.fuente || '(vacía)'] ?? 0) + 1;\nreturn [{ json: {\n  puntos_en_qdrant: $('Contar en Qdrant').first().json.result?.count,\n  qdrant_por_fuente: Object.fromEntries(($('Papers por fuente').first().json.result?.hits ?? []).map((h) => [h.value, h.count])),\n  filas_en_hoja: filas.length,\n  hoja_por_fuente: fuentesHoja,\n  columnas_hoja: Object.keys(filas[0] ?? {}).filter((k) => k !== 'row_number'),\n  clasicos_en_hoja: filas.filter((r) => r.fuente && r.fuente !== 'arxiv').map((r) => `${r.citas} citas · ${r.fuente} · ${String(r.titulo).slice(0, 60)}`).slice(0, 10),\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Ejecución manual": {
+      "main": [
+        [
+          {
+            "node": "Contar en Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contar en Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Papers por fuente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Papers por fuente": {
+      "main": [
+        [
+          {
+            "node": "Leer hoja",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer hoja": {
+      "main": [
+        [
+          {
+            "node": "Estado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
