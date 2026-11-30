@@ -7,3 +7,7 @@ n8n_data/
 
 # Capturas de trabajo (las usadas en el README están en docs/img/)
 capturas/
+
+# Herramientas locales (capturas y perfiles de navegador)
+.playwright-mcp/
+.taste-skill/

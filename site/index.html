@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar RAG · Un bot que responde con citas o no responde</title>
+<meta name="description" content="Bot de Telegram que responde preguntas sobre investigación en RAG y agentes de IA citando papers reales. Proyecto final de Inteligencia Artificial, FI UNAM.">
+<meta property="og:title" content="Radar RAG">
+<meta property="og:description" content="Responde con citas. Si no sabe, no responde. Bot de Telegram sobre 1,210 papers de RAG y agentes de IA.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#fdfdfb">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#demo" data-i18n="skip">Saltar a la demo</a>
+
+<div class="sheet">
+  <div class="timing" aria-hidden="true"></div>
+
+  <header class="head" role="banner">
+    <div class="field field--brand">
+      <span class="label" data-i18n="f.project">Proyecto</span>
+      <a class="brand" href="#top" aria-label="Radar RAG, inicio">Radar RAG</a>
+    </div>
+    <div class="field field--course">
+      <span class="label" data-i18n="f.course">Curso</span>
+      <span class="value" data-i18n="f.courseV">Inteligencia Artificial · FI UNAM · 2027-1</span>
+    </div>
+    <nav class="field field--nav" aria-label="Secciones">
+      <span class="label" data-i18n="f.sections">Secciones</span>
+      <ul>
+        <li><a href="#demo" data-i18n="nav.demo">Demo</a></li>
+        <li><a href="#evaluacion" data-i18n="nav.eval">Evaluación</a></li>
+        <li><a href="#anexos" data-i18n="nav.annex">Telegram</a></li>
+        <li><a href="#como" data-i18n="nav.how">Cómo funciona</a></li>
+        <li><a href="#stack" data-i18n="nav.stack">Stack</a></li>
+      </ul>
+    </nav>
+    <div class="field field--lang">
+      <span class="label" id="lang-label" data-i18n="f.lang">Idioma</span>
+      <div class="ovals" role="group" aria-labelledby="lang-label">
+        <button class="oval-btn" type="button" data-lang="es" aria-pressed="true"><span class="o" aria-hidden="true"></span>ES</button>
+        <button class="oval-btn" type="button" data-lang="en" aria-pressed="false"><span class="o" aria-hidden="true"></span>EN</button>
+      </div>
+    </div>
+    <div class="field field--repo">
+      <span class="label" data-i18n="f.repo">Repositorio</span>
+      <a class="repo-link" href="https://github.com/Alexisvop/Radar-RAG">GitHub<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 3 13"/></svg></a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Primera vista -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title" data-i18n="hero.title">Responde con citas. Si no sabe, no responde.</h1>
+        <p class="lede" data-i18n-html="hero.lede">Un bot de Telegram que responde en español preguntas sobre investigación en <b>RAG y agentes de IA</b>. Cada afirmación cita uno de los <b>1,210 papers</b> de su biblioteca, con enlace a arXiv.</p>
+        <div class="actions">
+          <a class="answer-box" href="https://github.com/Alexisvop/Radar-RAG">
+            <span class="o o--filled" aria-hidden="true"></span>
+            <span data-i18n="cta.repo">Ver el código en GitHub</span>
+          </a>
+          <a class="quiet-link" href="#como" data-i18n="cta.how">Cómo funciona</a>
+        </div>
+        <p class="legend"><span class="o o--filled o--sm" aria-hidden="true"></span><span data-i18n-html="hero.legend">La demo usa preguntas y resultados <b>reales</b> de la evaluación. Cada fila marca la similitud del paper con la pregunta; la línea es el umbral <b>0.52</b>.</span></p>
+      </div>
+
+      <div class="exam" id="demo" aria-labelledby="exam-title">
+        <h2 class="sr-only" id="exam-title" data-i18n="exam.demoTitle">Demo con preguntas de la evaluación</h2>
+        <div class="exam-top">
+          <div class="tabs" role="tablist" aria-label="Preguntas de la evaluación">
+            <!-- generado por app.js -->
+          </div>
+        </div>
+        <div class="exam-body" role="tabpanel" id="exam-panel" aria-live="polite">
+          <div class="question"><span class="label"><span data-i18n="exam.title">Pregunta</span> <span id="q-num">03</span></span><p id="q-text">¿Cómo funciona Self-RAG?</p></div>
+
+          <div class="grid-head" aria-hidden="true">
+            <span class="label" data-i18n="exam.papers">Papers recuperados</span>
+            <div class="scale"></div>
+            <span class="label label--r" data-i18n="exam.sim">Similitud</span>
+          </div>
+          <ol class="rows" id="rows"><!-- generado --></ol>
+
+          <div class="decision">
+            <span class="label" data-i18n="exam.decision">Decisión</span>
+            <div class="decision-ovals">
+              <span class="dec" data-dec="answer"><span class="o o--lg" aria-hidden="true"></span><span data-i18n="exam.answer">Responde</span></span>
+              <span class="dec" data-dec="refuse"><span class="o o--lg" aria-hidden="true"></span><span data-i18n="exam.refuse">Rechaza</span></span>
+            </div>
+            <p class="reason" id="reason"></p>
+          </div>
+
+          <p class="legend legend--exam"><span class="o o--filled o--sm" aria-hidden="true"></span><span data-i18n-html="hero.legend">La demo usa preguntas y resultados <b>reales</b> de la evaluación. Cada fila marca la similitud del paper con la pregunta; la línea es el umbral <b>0.52</b>.</span></p>
+
+          <div class="reply">
+            <span class="label" data-i18n="exam.reply">Respuesta del bot</span>
+            <p class="reply-text" id="reply" lang="es"></p>
+            <button class="more" type="button" id="reply-more" aria-controls="reply" aria-expanded="false" data-i18n="exam.more">Leer la respuesta completa</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Evaluación -->
+    <section class="block" id="evaluacion" aria-labelledby="eval-title">
+      <div class="block-head">
+        <h2 id="eval-title" data-i18n="eval.title">Cómo contestó las 26 preguntas de la evaluación</h2>
+        <p data-i18n-html="eval.lede">Preguntas en español sobre papers clásicos, temas, comparaciones, preguntas fuera de tema y preguntas sobre el texto completo. Cada fila es una pregunta; pasa el cursor o tócala para leerla.</p>
+      </div>
+
+      <div class="eval-grid">
+        <div class="answer-sheet">
+          <div class="sheet-cols-wrap" aria-hidden="true">
+            <div class="sheet-cols">
+              <span>#</span><span data-i18n="eval.colRoute">Responde · Rechaza</span><span data-i18n="eval.colPos">Posición del paper</span><span data-i18n="eval.colSim">Sim.</span>
+            </div>
+            <div class="sheet-cols">
+              <span>#</span><span data-i18n="eval.colRoute">Responde · Rechaza</span><span data-i18n="eval.colPos">Posición del paper</span><span data-i18n="eval.colSim">Sim.</span>
+            </div>
+          </div>
+          <ol class="sheet-rows" id="sheet-rows"><!-- generado --></ol>
+          <p class="reading" id="reading" aria-live="polite"><span class="label" data-i18n="eval.reading">Lectura</span> <span id="reading-text" lang="es">—</span></p>
+        </div>
+
+        <div class="tally">
+          <h3 class="label label--lg" data-i18n="eval.tally">Hoja de cotejo</h3>
+          <table>
+            <tbody>
+              <tr><th data-i18n="m.route">Enrutamiento correcto (responde / rechaza)</th><td>26/26</td></tr>
+              <tr><th data-i18n="m.hit1">Paper esperado en 1.er lugar (Hit@1)</th><td>14/17</td></tr>
+              <tr><th data-i18n="m.hit5">Paper esperado entre los 5 (Hit@5)</th><td>17/17</td></tr>
+              <tr><th data-i18n="m.mrr">Rango recíproco medio (MRR)</th><td>0.88</td></tr>
+              <tr><th data-i18n="m.cites">Cita el paper esperado</th><td>17/17</td></tr>
+              <tr><th data-i18n="m.facts">Datos exactos en /profundizar</th><td>2/3</td></tr>
+              <tr><th data-i18n="m.lat">Latencia mediana en uso real</th><td>2.6 s</td></tr>
+            </tbody>
+          </table>
+          <p class="note" data-i18n-html="eval.note">Un juez LLM dio 5/5 de fidelidad a todo, incluida una respuesta que no contestaba la pregunta, así que sus notas se tratan como optimistas y se revisaron a mano. El conjunto es pequeño y lo escribió el autor.</p>
+          <a class="quiet-link" href="https://github.com/Alexisvop/Radar-RAG/blob/main/eval/RESULTADOS.md" data-i18n="eval.link">Resultados completos</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capturas -->
+    <section class="block" id="anexos" aria-labelledby="annex-title">
+      <div class="block-head">
+        <h2 id="annex-title" data-i18n="annex.title">Lo que ves en Telegram</h2>
+        <p data-i18n="annex.lede">Capturas reales del bot. Es privado: solo responde a los chats autorizados, por eso aquí no hay demo en vivo.</p>
+      </div>
+      <div class="annex">
+        <figure class="fig fig--a">
+          <figcaption><span class="label">A</span> <span data-i18n-html="annex.a">Respuesta citada: cada afirmación lleva su <b>[n]</b>, al final van las fuentes y un botón <svg class="sym" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6"/><path d="m10.3 10.3 4 4"/></svg> por paper.</span></figcaption>
+          <a href="img/answer.webp" target="_blank" rel="noopener"><img src="img/answer.webp" width="712" height="798" loading="lazy" alt="El bot responde «Que es reflexion?» con citas numeradas, una lista de fuentes con enlaces a arXiv y un botón por paper citado."></a>
+        </figure>
+        <figure class="fig fig--b">
+          <figcaption><span class="label">B</span> <span data-i18n-html="annex.b"><b>/profundizar</b> descarga el PDF y responde desde sus fragmentos, citados como <b>[F#]</b>.</span></figcaption>
+          <a href="img/deep-dive.webp" target="_blank" rel="noopener"><img src="img/deep-dive.webp" width="712" height="560" loading="lazy" alt="Respuesta sobre los benchmarks de Reflexion basada en el texto completo, citando los fragmentos F2, F7, F8, F31 y F34."></a>
+        </figure>
+        <figure class="fig fig--c">
+          <figcaption><span class="label">C</span> <span data-i18n-html="annex.c"><b>/fuentes on</b> muestra los papers recuperados y su similitud.</span></figcaption>
+          <a href="img/transparent-mode.webp" target="_blank" rel="noopener"><img src="img/transparent-mode.webp" width="972" height="874" loading="lazy" alt="Respuesta seguida de los cinco papers recuperados con sus puntuaciones de similitud."></a>
+        </figure>
+        <figure class="fig fig--d">
+          <figcaption><span class="label">D</span> <span data-i18n-html="annex.d">Fuera de tema: rechaza y ofrece buscar en la web, marcando la respuesta como <b>no verificada</b>.</span></figcaption>
+          <a href="img/web-fallback.webp" target="_blank" rel="noopener"><img src="img/web-fallback.webp" width="712" height="439" loading="lazy" alt="Pregunta fuera de tema rechazada y luego respondida desde la web con una advertencia de no verificada."></a>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Cómo funciona -->
+    <section class="block" id="como" aria-labelledby="how-title">
+      <div class="block-head">
+        <h2 id="how-title" data-i18n="how.title">Cómo responde una pregunta</h2>
+        <p data-i18n="how.lede">El orden importa: el rechazo ocurre antes de llamar al modelo.</p>
+      </div>
+      <ol class="steps">
+        <li><span class="step-n" aria-hidden="true">1</span><p data-i18n-html="how.1">Telegram entrega el mensaje a <b>n8n</b> por un túnel HTTPS de cloudflared. Los chats que no están autorizados solo reciben su ID.</p></li>
+        <li><span class="step-n" aria-hidden="true">2</span><p data-i18n-html="how.2">La pregunta se convierte en un vector con <b>gemini-embedding-2</b> y se buscan los 5 papers más parecidos en <b>Qdrant</b>.</p></li>
+        <li><span class="step-n" aria-hidden="true">3</span><p data-i18n-html="how.3">Si la mejor similitud no llega a <b>0.52</b> (y ningún nombre de paper coincide), rechaza en ese momento y ofrece buscar en la web. <b>No llama al modelo.</b></p></li>
+        <li><span class="step-n" aria-hidden="true">4</span><p data-i18n-html="how.4">Si pasa, los títulos, años, venues y resúmenes de los 5 papers van a <b>gemini-3.5-flash-lite</b>, que debe citarlos como <b>[P#]</b> o rechazar.</p></li>
+        <li><span class="step-n" aria-hidden="true">5</span><p data-i18n-html="how.5">Las citas se convierten en enlaces a arXiv, una lista de fuentes y un botón <svg class="sym" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6"/><path d="m10.3 10.3 4 4"/></svg> por paper citado.</p></li>
+        <li><span class="step-n" aria-hidden="true">6</span><p data-i18n-html="how.6">La consulta, las puntuaciones, el resultado y la latencia se registran en <b>Google Sheets</b>.</p></li>
+      </ol>
+      <p class="aside" data-i18n-html="how.aside">En modo <b>/profundizar</b> los pasos 2 a 4 usan la colección <b>fulltext</b>, filtrada al paper activo, con umbral 0.55. Indexar un paper nuevo tarda entre 34 y 55 s; después queda en caché.</p>
+    </section>
+
+    <!-- Stack -->
+    <section class="block" id="stack" aria-labelledby="stack-title">
+      <div class="block-head">
+        <h2 id="stack-title" data-i18n="stack.title">Todo con planes gratuitos</h2>
+        <p data-i18n="stack.lede">La tarea pedía integrar una plataforma de automatización, un LLM, una base de datos u hoja de cálculo y una red social.</p>
+      </div>
+      <div class="stack-grid">
+        <table class="req">
+          <thead><tr><th data-i18n="stack.req">Requisito</th><th data-i18n="stack.tool">Herramienta</th></tr></thead>
+          <tbody>
+            <tr><th data-i18n="stack.r1">Automatización</th><td>n8n <span data-i18n="stack.docker">en Docker</span></td></tr>
+            <tr><th data-i18n="stack.r2">LLM</th><td>Gemini: <code>gemini-3.5-flash-lite</code>, <code>gemini-embedding-2</code></td></tr>
+            <tr><th data-i18n="stack.r3">Base de datos / hoja</th><td>Qdrant Cloud + Google Sheets</td></tr>
+            <tr><th data-i18n="stack.r4">Red social</th><td>Telegram</td></tr>
+            <tr><th data-i18n="stack.r5">Extras</th><td>cloudflared, Tavily</td></tr>
+          </tbody>
+        </table>
+        <div class="library">
+          <p class="big-n">1,210</p>
+          <p data-i18n-html="stack.lib">papers en la biblioteca: <b>810</b> recientes de arXiv (cs.CL, cs.AI, cs.IR sobre RAG o agentes) y <b>400</b> muy citados desde 2020, de Semantic Scholar y OpenAlex.</p>
+        </div>
+        <figure class="fig fig--wide fig--e">
+          <figcaption><span class="label">E</span> <span data-i18n="stack.w2">El workflow del bot (W2) en n8n.</span></figcaption>
+          <a href="img/w2-workflow.webp" target="_blank" rel="noopener"><img src="img/w2-workflow.webp" width="1058" height="615" loading="lazy" alt="Lienzo completo del workflow W2 en n8n con las ramas de enrutamiento, recuperación, respuesta, indexado de texto completo y búsqueda web."></a>
+        </figure>
+        <figure class="fig fig--wide fig--f">
+          <figcaption><span class="label">F</span> <span data-i18n="stack.log">Cada consulta queda registrada en Google Sheets (los chat_id están difuminados).</span></figcaption>
+          <a href="img/queries-log.webp" target="_blank" rel="noopener"><img src="img/queries-log.webp" width="1568" height="484" loading="lazy" alt="Pestaña consultas de Google Sheets con fecha, chat_id difuminado, pregunta, resultado, mejor puntuación, papers, citados, respuesta y latencia."></a>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Observaciones -->
+    <section class="block block--obs" aria-labelledby="obs-title">
+      <div class="obs">
+        <h2 class="label label--lg" id="obs-title" data-i18n="obs.title">Observaciones</h2>
+        <ul>
+          <li data-i18n="obs.1">El conjunto de prueba es pequeño (26 preguntas) y lo escribió el autor: muestra el comportamiento, no el rendimiento general.</li>
+          <li data-i18n="obs.2">Los fallos de Hit@1 vienen de nombres ambiguos o con varias versiones (GraphRAG, WebArena).</li>
+          <li data-i18n="obs.3">La URL del túnel cambia con cada reinicio; hay que volver a ejecutar el script del túnel.</li>
+          <li data-i18n="obs.4">Las cuotas gratuitas (15 peticiones por minuto) limitan el uso simultáneo.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="close" aria-labelledby="close-title">
+      <h2 id="close-title" data-i18n="close.title">El código, los workflows y la evaluación están en el repositorio.</h2>
+      <a class="answer-box answer-box--lg" href="https://github.com/Alexisvop/Radar-RAG">
+        <span class="o o--filled" aria-hidden="true"></span>
+        <span data-i18n="cta.repo">Ver el código en GitHub</span>
+      </a>
+      <p class="close-note" data-i18n="close.note">Incluye las instrucciones para montarlo con Docker. Licencia MIT.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span data-i18n="foot">Radar RAG · Proyecto final de Inteligencia Artificial · Facultad de Ingeniería, UNAM · 2027-1</span>
+  </footer>
+</div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
