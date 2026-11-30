@@ -8,6 +8,10 @@
 
 **A Telegram bot that answers questions about RAG and AI agents research, citing real papers.**
 
+**Project website** (two versions of the same brief, built with different design skills):
+- [radar-rag.pages.dev](https://radar-rag.pages.dev/): designed with Impeccable (source in [`site/`](site/))
+- [radar-rag-taste.pages.dev](https://radar-rag-taste.pages.dev/): designed with taste-skill (source in [`site-taste/`](site-taste/))
+
 It answers in Spanish and grounds every claim in papers from its own library of 1,210 papers, with links to arXiv. When the library has nothing relevant, it says so instead of guessing.
 
 <p align="center">
