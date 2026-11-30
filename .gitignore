@@ -11,3 +11,4 @@ capturas/
 # Herramientas locales (capturas y perfiles de navegador)
 .playwright-mcp/
 .taste-skill/
+site-taste/shots/
